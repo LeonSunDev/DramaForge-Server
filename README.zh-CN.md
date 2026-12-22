@@ -1,19 +1,353 @@
 # DramaForge-Server
 
-DramaForge-Server 提供 API Key 保护的资产接口、SQLite 任务调度及开发环境 Mock 任务。Phase 2.2 通过 Tela CLI 接入 H3 Image 文生图、单参考图和多参考图任务。示例模型默认关闭，Linux GPU 实机验收待完成。详见 [H3 Image 配置与 API](docs/h3-image.md) 和 [Tela CLI 执行机制](docs/tela-cli.md)。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-Phase 2.3 增加 FL2VA 与 Ref2VA 视频任务，支持文生视频、首尾帧及有序参考图。Linux 实机验证与模型开放流程见 [H3 Video](docs/h3-video.md)。
+DramaForge-Server 是由 Tela CLI 驱动的统一 AI 媒体生成服务，提供图片与视频生成、持久化任务调度、GPU 资源管理和媒体资产管理。
 
-## 本地运行
+面向 DramaForge Desktop 及其他可调用 HTTP API 的应用，支持自托管和本地优先推理。
 
-```bash
-cp .env.example .env
-# 修改 DF_API_KEY
-./scripts/install.sh
-./scripts/migrate.sh upgrade
-./scripts/start.sh
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![SQLite](https://img.shields.io/badge/Database-SQLite-003B57)
+![Tela CLI](https://img.shields.io/badge/Inference-Tela%20CLI-3949AB)
+![NVIDIA CUDA](https://img.shields.io/badge/GPU-NVIDIA%20CUDA-76B900)
+![Self-hosted](https://img.shields.io/badge/Deployment-Self--hosted-475569)
+![Development status](https://img.shields.io/badge/Status-In%20development-EAB308)
+
+[快速开始](#快速开始) · [核心功能](#核心功能) · [API 接口](#api-接口) · [项目文档](#项目文档)
+
+## 项目介绍
+
+DramaForge-Server 将本地图片和视频推理封装为带身份认证的 HTTP API。客户端可以上传源素材、提交耗时任务、查看进度并下载经过校验的产物。持久化任务队列和 GPU 独占租约负责单机推理调度，为 AI 动画、漫剧、短剧及其他影视内容制作流程提供推理基础设施。
+
+服务直接启动 Tela CLI 子进程并使用本地安装的权重。GPU 推理部署需要 CLI 可执行文件和模型文件，无需单独启动 Tela Server。DramaForge Desktop 集成仍在计划中，其他客户端已可独立调用 HTTP API。
+
+## 为什么使用 DramaForge-Server
+
+- **统一媒体和推理 API。** 素材上传一次即可通过资产 ID 在多个任务中复用，产物和元数据也通过同一 REST API 获取。
+- **持久化执行。** SQLite 保存任务、事件和执行记录。客户端可以使用幂等键、取消、显式重试和重启恢复机制管理长耗时请求。
+- **协调本地推理。** GPU 独占租约、受控子进程和离线模型访问让部署者掌控设备使用、文件路径和模型权重。
+- **可复用的适配器。** 新适配器通过引擎注册表与执行接口复用任务调度、GPU 分配和资产发布流程。
+
+## 核心功能
+
+| 模块 | 已实现能力 |
+| --- | --- |
+| **图片生成** | 文生图、单参考图和多参考图生成，保留参考图顺序。支持服务端预设及参数限额、Seed 持久化，以及发布前的 PNG 解码和尺寸校验。 |
+| **视频生成** | FL2VA 支持文生视频、首帧、尾帧和首尾帧条件生成。Ref2VA 支持有序参考输入。两者均支持原生音频和无声输出。Ref2VA 可在明确配置且验收通过后使用参考视频。独立音频轨也需单独配置和验收，用于没有参考视频的任务。 |
+| **视频时间轴** | 固定 24 fps，帧数须符合 `17k + 5`。时长请求向上对齐到支持的帧数。发布前校验 MP4 的 H.264 编码、尺寸、帧率、帧数、时长和音轨数量。 |
+| **任务调度** | SQLite 持久化队列，支持优先级排序、原子领取、执行所有权和心跳、幂等提交、取消、重试及启动恢复。执行期间采集有界 CLI 日志，客户端可轮询最近的日志和任务事件。 |
+| **GPU 管理** | 通过 NVML 监控 NVIDIA 设备、UUID、空闲显存和计算状态。独占租约和跨进程文件锁协调设备访问。显存条件未满足时任务可等待。进程退出或 GPU 状态无法确认时，调度器可保留阻塞租约。 |
+| **媒体资产** | 上传图片、视频和音频，提取元数据、验证媒体结构并按 SHA256 内容去重。支持单区间 Range 下载、受保护或被引用资产的删除限制、来源和衍生关系、容量检测及带预览的离线清理。 |
+| **部署与运维** | Python 虚拟环境安装，服务前台和后台运行控制，健康和就绪检查，Alembic 迁移、SQLite 在线备份、环境诊断及 Bearer API Key 认证。 |
+
+## 系统架构
+
+```mermaid
+flowchart TD
+    client["客户端应用"] --> api["FastAPI REST API"]
+    api --> jobs["任务服务"]
+    api --> models["模型注册表与 H3 配置"]
+    api --> assets["资产服务"]
+    api --> gpu["GPU 资源管理器"]
+    jobs --> db[("SQLite")]
+    db --- events["任务事件与执行记录"]
+    db --> scheduler["任务调度器"]
+    scheduler --> gpu
+    gpu --> locks["独占租约与文件锁"]
+    locks --> db
+    gpu --> nvml["NVML 监控"]
+    nvml --> device["NVIDIA GPU"]
+    scheduler -->|取得 GPU 资源后| engine["推理引擎适配器"]
+    models --> engine
+    engine --> cli["Tela CLI 执行器"]
+    cli --> device
+    scheduler -->|产物校验后发布| assets
+    assets --> db
+    assets --> storage[("本地媒体存储")]
+    assets --> validation["Pillow and ffprobe"]
+    cli --> ffmpeg["FFmpeg 编码"]
 ```
 
-Swagger: http://127.0.0.1:8766/docs。业务接口使用 `Authorization: Bearer <DF_API_KEY>`。开发 Mock 闭环：`POST /v1/dev/mock-jobs`，JSON `{"parameters":{"example":true}}`，随后查询 `/v1/jobs/{id}` 并从 `/content` 下载结果。
+## 支持的模型
 
-SQLite 文件默认位于 `data/database/dramaforge.db`，上传文件写入 `data/assets`。缺少 NVML 或显卡时 GPU 状态为 `unavailable`。启动脚本校验 Alembic head，开发环境的 Mock 结果可下载为 PNG。详见 [Linux 部署](docs/deployment-linux.md)、[持久化任务调度](docs/job-scheduler.md) 和 [Phase 1 验收](docs/phase1-acceptance.md)。
+以下模型配置来自 [`configs/models.example.yaml`](configs/models.example.yaml)，均为 `enabled: false` 和 `verification: null`。
+
+| 模型及配置 ID | 模态 | 支持的任务 | 适配器 | 实现状态 | 实机验收 |
+| --- | --- | --- | --- | --- | --- |
+| MiniMax H3 Image INT8 · `h3-image-int8` | 图片 | 文生图、单参考图、多参考图 | H3 Image / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
+| MiniMax H3 FL2VA INT8 · `h3-fl2va-int8` | 视频 | 文本、首帧、尾帧、首尾帧 | H3 FL2VA / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
+| FL2VA LightX2V 8-step · `h3-fl2va-turbo-int8` | 视频 | 同 FL2VA，使用 LightX2V LoRA 预设 | H3 FL2VA / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
+| MiniMax H3 Ref2VA INT8 · `h3-ref2va-int8` | 视频 | 单个或多个有序参考输入 | H3 Ref2VA / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
+| Ref2VA Pika 6-step · `h3-ref2va-pika-int8` | 视频 | 同 Ref2VA，使用 Pika LoRA 预设 | H3 Ref2VA / Tela CLI | 已实现 · 示例配置已在本地校验 | 待验收 |
+
+**已实现（Implemented）**指服务端适配器和预设已实现。**本地测试（Locally Tested）**涵盖配置校验和模拟 CLI、模拟 GPU 执行，可生成用于测试的 PNG 和 MP4。**实机验收（Hardware Verified）**需要在目标 Linux 环境运行真实推理并保存记录。所有配置均待 RTX 4090 验收。**计划中（Planned）**的功能见[开发路线](#开发路线)。
+
+## 技术栈
+
+| 层次 | 组件 |
+| --- | --- |
+| 运行时和 HTTP | Python 3.11+、asyncio、FastAPI、Uvicorn、Pydantic、Pydantic Settings |
+| 持久化 | SQLAlchemy asyncio、aiosqlite、SQLite、Alembic |
+| 媒体与推理 | Pillow、FFmpeg、ffprobe、Tela CLI、NVIDIA CUDA 和 NVML |
+| 开发工具 | pytest、pytest-asyncio、Ruff、mypy |
+
+## 系统要求
+
+| 环境 | 要求 |
+| --- | --- |
+| **本地开发** | macOS 或 Linux，带 `venv` 和 `pip` 的 Python 3.11+，Python 内置 SQLite 3.35+，PATH 中包含 FFmpeg 和 ffprobe。开发用 Mock 引擎可在 CPU 上运行，无需 Tela 或 GPU。 |
+| **GPU 推理** | Linux、目标 Tela 构建支持的 NVIDIA GPU 和驱动、NVML、Tela CLI 和本地模型权重。按实际模型和工作负载预留显存、系统内存及磁盘空间。当前适配器映射以 Tela **v0.5.24** 为参考，实机验收目标为 **RTX 4090 24 GB**。 |
+
+## 快速开始
+
+### 使用 CPU Mock 引擎在本地运行
+
+将 `<GITHUB_REPOSITORY_URL>` 替换为项目的 GitHub 克隆地址。以下命令均在服务端项目根目录执行。
+
+```bash
+git clone '<GITHUB_REPOSITORY_URL>' DramaForge-Server
+cd DramaForge-Server
+cp .env.example .env
+chmod 600 .env
+```
+
+编辑 `.env`，将 `DF_API_KEY` 改为自己的密钥。运行 Mock 任务需要保留 `DF_ENVIRONMENT=development`。可使用默认 SQLite 文件和存储根目录，也可在安装和迁移前设置 `DF_DATABASE_URL` 与 `DF_STORAGE_ROOT`。
+
+```bash
+./scripts/install.sh
+./scripts/migrate.sh upgrade
+./scripts/doctor.sh
+./scripts/start.sh --foreground
+```
+
+安装脚本会创建或复用 `.venv`、安装运行依赖并创建托管存储目录。创建新虚拟环境时，可用 `DF_INSTALL_PYTHON` 指定 Python 解释器。纯 CPU 开发环境出现 NVML 警告属于预期情况。
+
+在另一个终端检查服务就绪状态并提交 Mock 任务。先在客户端终端将 `DF_API_KEY` 设为 `.env` 中配置的值。
+
+```bash
+base=http://127.0.0.1:8766
+curl -fsS "$base/health"
+curl -fsS "$base/ready"
+
+curl -fsS "$base/v1/dev/mock-jobs" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"parameters":{"example":true}}'
+```
+
+使用返回的 `job_id` [查询状态并下载结果](#查询取消或下载任务)。完成的 Mock 任务会生成一张测试用 PNG。
+
+### 配置 Linux GPU 推理
+
+1. 安装 NVIDIA 驱动、[Tela v0.5.24 CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md) 和待用模型的本地权重。在服务端目录运行 `./scripts/install.sh --gpu` 安装 NVML Python 依赖。
+2. 将 `configs/models.example.yaml` 复制为 `models.yaml`。设置 `DF_TELA__EXECUTABLE` 为可信的 Tela 可执行文件或 PATH 命令，`DF_TELA__MODEL_ROOT` 为模型根目录的绝对路径，以及 `DF_TELA__MODELS_FILE=./models.yaml`。将配置中的权重路径改为实际安装位置。
+3. 对已配置的数据库运行 `./scripts/migrate.sh upgrade`，然后运行 `./scripts/doctor.sh` 和 `./scripts/tela-doctor.sh --output ./tela-capabilities.json`。Tela 诊断记录版本、帮助旗标和设备信息。每次运行时使用新的报告路径。
+4. 按 [Phase 2 Linux 实机验收指南](docs/phase2-acceptance.md)核验目标 GPU、CLI 二进制、权重及请求组合。指南说明如何复制[示例验收计划](configs/tela-acceptance.example.json)，用 `./scripts/tela-accept.sh` 执行计划并在启用模型前复核报告。
+5. 只将通过复核的实机验收记录填入对应模型配置，启用这些配置及 `DF_TELA__ENABLED=true`，然后启动服务。部署时使用 `DF_ENVIRONMENT=production` 和非占位的 API Key。启动后检查 `/ready` 和需要认证的 `/v1/capabilities`。
+
+后台运维可使用 `./scripts/start.sh --background`、`./scripts/status.sh`、`./scripts/stop.sh` 和 `./scripts/restart.sh --background`。使用 `./scripts/backup.sh` 创建 SQLite 快照。已有实例的升级和备份按部署指南操作。[Linux 单机部署](docs/deployment-linux.md)
+
+## 配置说明
+
+进程环境变量优先于 `.env`，两者均优先于 YAML。服务默认读取项目根目录的 `config.yaml`。要选择其他 YAML 文件，请在进程环境中设置 `DF_CONFIG_FILE`。修改服务设置或模型配置后重启服务。
+
+| 文件 | 用途 |
+| --- | --- |
+| [`.env.example`](.env.example) | 环境变量模板，含 API Key 占位符、监听地址、数据库、存储、媒体工具、调度器及可选 GPU 和 Tela 设置。 |
+| [`configs/config.example.yaml`](configs/config.example.yaml) | 对应的 YAML 服务配置模板。可用环境变量覆盖 YAML 配置。 |
+| [`configs/models.example.yaml`](configs/models.example.yaml) | 部署者管理的模型 ID、本地权重、资源要求、预设、默认参数、限额及逐模型实机验收记录。 |
+
+| 模块 | 设置及默认值 |
+| --- | --- |
+| 服务和认证 | `DF_HOST=127.0.0.1`、`DF_PORT=8766`、`DF_ENVIRONMENT=development`、`DF_LOG_LEVEL` 和 `DF_API_KEY`。请替换示例密钥。 |
+| 数据库和存储 | `DF_DATABASE_URL=sqlite+aiosqlite:///./data/database/dramaforge.db` 和 `DF_STORAGE_ROOT=./data`。使用可写路径，并将资产与临时文件放在同一本地文件系统。 |
+| 媒体 | `DF_FFMPEG_BINARY`、`DF_FFPROBE_BINARY`、上传和媒体限额，以及控制上传容量阈值的 `DF_MIN_FREE_BYTES`。 |
+| Tela CLI 和模型 | `DF_TELA__ENABLED`、`DF_TELA__EXECUTABLE`、`DF_TELA__MODEL_ROOT` 和 `DF_TELA__MODELS_FILE`。图片和视频推理超时分别由 `DF_TELA__EXECUTION_TIMEOUT_SECONDS` 和 `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS` 设置。 |
+| GPU | `gpu.allowed_devices`（UUID 或设备索引）、`gpu.min_free_vram_mb`、租约时间及可选锁目录。每张 GPU 使用一个独占租约。显存阈值用于调度策略。 |
+| 任务调度 | `DF_JOB_MAX_ATTEMPTS`、`DF_JOB_EXECUTION_TIMEOUT_SECONDS`、`DF_SCHEDULER_POLL_INTERVAL_SECONDS` 和 `DF_SCHEDULER_SHUTDOWN_TIMEOUT_SECONDS`。 |
+
+Tela 和示例模型配置默认禁用。服务将验收记录与实际 CLI 版本、所需旗标、二进制及权重的 SHA256 指纹比对，并检查对应 GPU UUID 是否可由 NVML 识别且在允许列表内。验收报告还可将记录绑定到具体模型配置和生成参数。请查看模型卡中的图片 `available_tasks`、视频 `available_cases`，并使用实机验证范围内的请求参数。
+
+## API 接口
+
+[Swagger UI](http://127.0.0.1:8766/docs) · [OpenAPI JSON](http://127.0.0.1:8766/openapi.json)
+
+所有 `/v1` 路由均使用 `Authorization: Bearer <DF_API_KEY>`。健康检查、就绪检查和 API 文档在配置的监听地址上无需认证。
+
+| 用途 | 方法和路径 |
+| --- | --- |
+| 存活和就绪检查 | `GET /health`、`GET /ready` |
+| 服务和引擎状态 | `GET /v1/system/info`、`GET /v1/capabilities`、`GET /v1/engines/tela/status` |
+| 模型列表和能力卡 | `GET /v1/models`、`GET /v1/models/{model_id}` |
+| 生成图片与视频 | `POST /v1/images/generations`、`POST /v1/videos/generations` |
+| 任务列表和详情 | `GET /v1/jobs`、`GET /v1/jobs/{job_id}` |
+| 取消和重试 | `POST /v1/jobs/{job_id}/cancel`、`POST /v1/jobs/{job_id}/retry` |
+| 执行记录、日志和主产物 | `GET /v1/jobs/{job_id}/attempts`、`GET /v1/jobs/{job_id}/logs`、`GET /v1/jobs/{job_id}/content` |
+| 上传和查询资产 | `POST /v1/assets`、`GET /v1/assets/{asset_id}` |
+| 下载和删除资产 | `GET /v1/assets/{asset_id}/content`、`DELETE /v1/assets/{asset_id}` |
+| 资产关系 | `GET /v1/assets/{asset_id}/sources`、`GET /v1/assets/{asset_id}/derivations` |
+| GPU 状态和租约 | `GET /v1/gpu/status`、`GET /v1/gpu/leases` |
+| 存储状态 | `GET /v1/storage/status` |
+| 提交开发 Mock 任务 | `POST /v1/dev/mock-jobs`（开发和测试环境） |
+
+### 上传参考图
+
+在服务端项目目录执行示例，并在客户端终端设置 `DF_API_KEY`。准备一张名为 `reference.png` 的本地静态 PNG，或按实际情况修改路径。multipart 字段名为 `file`，首次上传和去重响应都会返回资产 `id`。
+
+```bash
+base=http://127.0.0.1:8766
+reference_id=$(curl -fsS "$base/v1/assets" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -F 'file=@reference.png;type=image/png' |
+  .venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+```
+
+### 提交图片和视频任务
+
+以下三条 H3 示例要求配置并启用对应模型 ID，并在 Linux 实机上验收相应模式和参数。使用开发机器时，可通过 [CPU Mock 流程](#使用-cpu-mock-引擎在本地运行)测试调度和下载。
+
+**文生图**
+
+```bash
+curl -fsS "$base/v1/images/generations" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: h3-text-image-01' \
+  -d '{"model_id":"h3-image-int8","prompt":"A ceramic bowl on a wooden table","width":1024,"height":1024,"seed":42}'
+```
+
+**单参考图生成**
+
+```bash
+curl -fsS "$base/v1/images/generations" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: h3-ref-image-01' \
+  -d '{"model_id":"h3-image-int8","prompt":"Reimagine this scene at dusk","width":1024,"height":1024,"seed":42,"reference_asset_ids":["'"$reference_id"'"]}'
+```
+
+多参考图生成时，将多个资产 ID 按需要的顺序填入 `reference_asset_ids`。
+
+**FL2VA 无声文生视频**
+
+```bash
+curl -fsS "$base/v1/videos/generations" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: h3-fl2va-video-01' \
+  -d '{"model_id":"h3-fl2va-int8","mode":"text_to_video","prompt":"Ripples move across a lake at dusk","width":768,"height":512,"frames":73,"seed":42,"audio_mode":"none"}'
+```
+
+生成接口返回 HTTP `202 Accepted`，JSON 示例为 `{"job_id":"<job-id>","status":"queued","idempotent_reuse":false}`。仅对相同请求复用 `Idempotency-Key`，同一键用于不同请求体会返回 HTTP `409`。
+
+### 查询、取消或下载任务
+
+```bash
+job_id='<job_id from submission>'
+curl -fsS "$base/v1/jobs/$job_id" -H "Authorization: Bearer $DF_API_KEY"
+```
+
+轮询任务详情，查看 `status`、`progress` 和 `output_asset_id`。当排队或执行中的任务仍可取消时，可运行以下命令。
+
+```bash
+curl -fsS -X POST "$base/v1/jobs/$job_id/cancel" \
+  -H "Authorization: Bearer $DF_API_KEY"
+```
+
+任务达到 `completed` 后即可下载主产物。图片或 Mock 任务保存为 `result.png`，视频任务保存为 `result.mp4`。
+
+```bash
+curl -fsS "$base/v1/jobs/$job_id/content" \
+  -H "Authorization: Bearer $DF_API_KEY" -o result.png
+```
+
+## 项目结构
+
+```text
+DramaForge-Server/
+├── app/
+│   ├── main.py       # FastAPI 初始化、服务路由与启动流程
+│   ├── api/          # 生成接口的请求处理
+│   ├── config/       # 环境变量与 YAML 配置
+│   ├── database/     # 异步 SQLite 模型及数据访问层
+│   ├── engines/      # 引擎接口、Mock 引擎与 Tela 适配器
+│   ├── gpu/          # NVML、设备策略、锁与租约
+│   ├── media/        # 媒体探测与校验
+│   ├── ops/          # 服务生命周期、诊断和运维命令
+│   ├── services/     # 资产发布与资产关系
+│   ├── storage/      # 清理与存储锁
+│   └── tasks/        # 持久化任务状态和调度器
+├── configs/          # 服务和模型配置模板
+├── migrations/       # Alembic 迁移版本
+├── scripts/          # 安装和服务控制命令
+├── tests/            # 单元测试和集成测试
+└── docs/             # 部署、API 和验收流程
+```
+
+## 开发指南
+
+将开发依赖安装到项目虚拟环境中。本地测试使用临时数据库和存储目录、CPU Mock 引擎，以及用于 H3 集成测试的模拟 CLI 和 GPU。请安装 FFmpeg 和 ffprobe，供测试生成及检查媒体样本。
+
+```bash
+./scripts/install.sh --dev
+.venv/bin/python -m pytest -q
+.venv/bin/python -m ruff check .
+.venv/bin/python -m mypy app
+.venv/bin/python -m compileall app
+```
+
+修改数据库结构时，将配置指向开发数据库，生成迁移版本并在审查后执行。[数据库迁移](docs/database-migrations.md)
+
+```bash
+.venv/bin/python -m alembic revision --autogenerate -m "describe schema change"
+./scripts/migrate.sh upgrade
+```
+
+## 开发路线
+
+- [x] FastAPI 核心服务
+- [x] 数据库结构和迁移
+- [x] 媒体资产管理
+- [x] 持久化任务调度
+- [x] GPU 独占资源管理
+- [x] Tela CLI 执行引擎
+- [x] H3 Image 适配器
+- [x] H3 Video 适配器
+- [x] 部署和运维工具
+- [ ] Linux RTX 4090 实机验收
+- [ ] 真实图片和视频生成基准测试
+- [ ] 视频人脸检测和跟踪
+- [ ] 时序人脸遮罩生成
+- [ ] H3 FaceFix 集成
+- [ ] SeedVR2 视频超分
+- [ ] 批量推理优化
+- [ ] DramaForge Desktop 集成
+
+## 项目文档
+
+| 主题 | 指南 |
+| --- | --- |
+| 部署与运维 | [Linux 单机部署](docs/deployment-linux.md) · [数据库迁移](docs/database-migrations.md) |
+| 媒体与调度 | [媒体资产](docs/media-assets.md) · [持久化任务调度](docs/job-scheduler.md) · [GPU 调度](docs/gpu-scheduler.md) |
+| 推理配置 | [Tela CLI 集成](docs/tela-cli.md) · [Tela CLI 能力](docs/tela-cli-capabilities.md) · [H3 Image](docs/h3-image.md) · [H3 Video](docs/h3-video.md) |
+| 验收情况 | [Phase 1 验收](docs/phase1-acceptance.md) · [Phase 2 Linux 实机验收](docs/phase2-acceptance.md) · [Phase 2 开发状态](PHASE2_STATUS.md) |
+
+## 安全说明
+
+- API 使用共享 Bearer Key，生产环境需要使用非占位密钥。服务默认监听回环地址。需要远程访问时，先配置 TLS 和访问限制，再对外开放服务。
+- 部署者选择可信的 Tela 可执行文件并管理模型路径。客户端只提交资产 ID 和生成参数。服务在每次执行的独立目录中隔离输入和输出，构造参数数组并直接启动 CLI，无需 Shell。
+- 执行器在启动 Tela 前核验任务所有权和 GPU 独占租约。无法确认进程退出或 GPU 状态时，租约可能保持阻塞。
+- Tela 使用配置好的本地权重离线运行，禁用自动下载。部署方式为单实例自托管，使用一个服务 worker 和共享资产存储。
+
+## 贡献指南
+
+欢迎提交 Issue 报告缺陷或提出功能需求。报告缺陷时请写明复现步骤、相关版本并附脱敏日志。提出需求时请描述工作流和期望的 API 行为。提交 Pull Request 时说明改动、运行开发检查，并同步更新 API 示例与中英文 README。附上相关测试结果，并注明推理检查使用的是模拟设备还是真实硬件。
+
+## 致谢
+
+DramaForge-Server 是独立集成项目。感谢 [Tela](https://github.com/sfumato-ai/tela)、[MiniMax H3](https://github.com/MiniMax-AI/MiniMax-H3)、[MiniMax H3 Image](https://github.com/MiniMax-AI/MiniMax-H3-Image)、[FastAPI](https://fastapi.tiangolo.com/)、[SQLAlchemy](https://www.sqlalchemy.org/)、[FFmpeg](https://ffmpeg.org/) 和 [Pillow](https://python-pillow.org/)。
+
+## 许可证
+
+当前仓库尚未提供代码许可证。复用或再分发代码前请向维护者确认授权条款。第三方推理工具、模型和权重分别适用各自的许可条款。

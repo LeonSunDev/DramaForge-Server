@@ -1,5 +1,353 @@
 # DramaForge-Server
 
-DramaForge-Server provides authenticated media storage and persistent inference jobs. Phase 2.2 adds H3 Image text-to-image, single-reference and multi-reference generation over the Tela CLI. Phase 2.3 adds FL2VA and Ref2VA video generation, including keyframes and ordered references. Example profiles ship disabled pending verification on the target Linux GPU.
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-See the [Chinese README](README.zh-CN.md), [H3 Image setup and API](docs/h3-image.md), [H3 Video setup and API](docs/h3-video.md), and [Tela CLI execution](docs/tela-cli.md).
+A unified AI media generation server powered by Tela CLI, featuring image and video generation, persistent task scheduling, GPU resource management, and media asset management.
+
+Self-hosted, local-first inference for DramaForge Desktop and any application that can call an HTTP API.
+
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
+![SQLite](https://img.shields.io/badge/Database-SQLite-003B57)
+![Tela CLI](https://img.shields.io/badge/Inference-Tela%20CLI-3949AB)
+![NVIDIA CUDA](https://img.shields.io/badge/GPU-NVIDIA%20CUDA-76B900)
+![Self-hosted](https://img.shields.io/badge/Deployment-Self--hosted-475569)
+![Development status](https://img.shields.io/badge/Status-In%20development-EAB308)
+
+[Quick Start](#quick-start) · [Features](#features) · [API Reference](#api-reference) · [Documentation](#documentation)
+
+## Overview
+
+DramaForge-Server exposes local image and video inference through an authenticated HTTP API. Clients can upload source media, submit long-running jobs, monitor progress, and download validated results. A persistent queue and exclusive GPU leases coordinate inference on a single server. The service provides infrastructure for animation, motion comics, short dramas, and other video production workflows.
+
+DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. Deployment requires the CLI binary and model files for GPU inference. The service has no dependency on a separate Tela Server. Desktop integration is planned, and other clients can already use the HTTP API.
+
+## Why DramaForge-Server
+
+- **One REST API for media and inference.** Upload an asset once, reference it by ID in multiple jobs, and retrieve results and metadata through the same service.
+- **Durable execution.** SQLite persists jobs, events, and attempts. Idempotency keys, cancellation, explicit retries, and restart recovery help clients manage long-running requests.
+- **Coordinated local inference.** Exclusive GPU leases, controlled subprocess execution, and offline model access give operators control of device use, file paths, and weights.
+- **Reusable adapters.** The engine registry and execution interface let new adapters reuse scheduling, GPU allocation, and asset publication.
+
+## Features
+
+| Area | Implemented behavior |
+| --- | --- |
+| **Image generation** | Text-to-image and single- or multi-reference image generation with ordered references. Server-defined presets and limits, persisted seeds, and PNG decoding and dimension checks before publication. |
+| **Video generation** | FL2VA handles text, first-frame, last-frame, and first-and-last-frame conditioning. Ref2VA handles ordered references. Both support native audio or silent output. An explicitly configured and verified Ref2VA profile can use video references. A separately verified configuration can use a single external audio track without video references. |
+| **Video timeline** | Fixed 24 fps and `17k + 5` frames. A duration request rounds up to a supported frame count. MP4 validation checks H.264, dimensions, frame rate, frame count, duration, and audio stream count. |
+| **Job scheduling** | Persistent SQLite queue with priority ordering, atomic claims, attempt ownership and heartbeats, idempotent submission, cancellation, retry, and startup recovery. The runner captures bounded CLI logs during execution and exposes recent output and job events through polling. |
+| **GPU management** | NVML monitoring of NVIDIA devices, UUIDs, free VRAM, and compute state. Exclusive leases and cross-process file locks coordinate device use. Jobs can wait for eligible VRAM. The scheduler can retain a blocking lease if process termination or GPU state is uncertain. |
+| **Media assets** | Image, video, and audio uploads with metadata extraction, structural validation, and SHA256 content deduplication. Single-range downloads, deletion guards for protected and referenced assets, source and derivation records, capacity checks, and offline cleanup with a dry run. |
+| **Operations** | Python virtual environment installer, foreground and background service controls, health and readiness checks, Alembic migrations, SQLite online backups, environment diagnostics, and Bearer API key authentication. |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    client["Client applications"] --> api["FastAPI REST API"]
+    api --> jobs["Job service"]
+    api --> models["Model registry and H3 profiles"]
+    api --> assets["Asset service"]
+    api --> gpu["GPU resource manager"]
+    jobs --> db[("SQLite")]
+    db --- events["Job events and execution attempts"]
+    db --> scheduler["Job scheduler"]
+    scheduler --> gpu
+    gpu --> locks["Exclusive leases and file locks"]
+    locks --> db
+    gpu --> nvml["NVML monitoring"]
+    nvml --> device["NVIDIA GPU"]
+    scheduler -->|After GPU allocation| engine["Inference engine adapter"]
+    models --> engine
+    engine --> cli["Tela CLI executor"]
+    cli --> device
+    scheduler -->|Validated output publication| assets
+    assets --> db
+    assets --> storage[("Local media storage")]
+    assets --> validation["Pillow and ffprobe"]
+    cli --> ffmpeg["FFmpeg encoding"]
+```
+
+## Supported Models
+
+These profiles are supplied in [`configs/models.example.yaml`](configs/models.example.yaml) with `enabled: false` and `verification: null`.
+
+| Model and profile ID | Modality | Supported tasks | Adapter | Implementation status | Hardware verification |
+| --- | --- | --- | --- | --- | --- |
+| MiniMax H3 Image INT8 · `h3-image-int8` | Image | Text-to-image, single-reference, multi-reference | H3 Image / Tela CLI | Implemented · locally tested with simulated inference | Pending |
+| MiniMax H3 FL2VA INT8 · `h3-fl2va-int8` | Video | Text, first frame, last frame, first and last frame | H3 FL2VA / Tela CLI | Implemented · locally tested with simulated inference | Pending |
+| FL2VA LightX2V 8-step · `h3-fl2va-turbo-int8` | Video | Same FL2VA modes with the LightX2V LoRA preset | H3 FL2VA / Tela CLI | Implemented · locally tested with simulated inference | Pending |
+| MiniMax H3 Ref2VA INT8 · `h3-ref2va-int8` | Video | Single or multiple ordered references | H3 Ref2VA / Tela CLI | Implemented · locally tested with simulated inference | Pending |
+| Ref2VA Pika 6-step · `h3-ref2va-pika-int8` | Video | Same Ref2VA mode with the Pika LoRA preset | H3 Ref2VA / Tela CLI | Implemented · example profile validated locally | Pending |
+
+**Implemented** refers to the server adapters and presets. **Locally tested** refers to configuration checks and simulated CLI/GPU execution that can produce fixture PNG and MP4 files. **Hardware verified** requires recorded real inference on the target Linux installation. The RTX 4090 validation is pending for every profile. **Planned** work is tracked in the [roadmap](#roadmap).
+
+## Technology Stack
+
+| Layer | Components |
+| --- | --- |
+| Runtime and HTTP | Python 3.11+, asyncio, FastAPI, Uvicorn, Pydantic, Pydantic Settings |
+| Persistence | SQLAlchemy asyncio, aiosqlite, SQLite, Alembic |
+| Media and inference | Pillow, FFmpeg, ffprobe, Tela CLI, NVIDIA CUDA and NVML |
+| Development | pytest, pytest-asyncio, Ruff, mypy |
+
+## System Requirements
+
+| Environment | Requirements |
+| --- | --- |
+| **Local development** | macOS or Linux, Python 3.11+ with `venv` and `pip`, SQLite 3.35+ in Python, FFmpeg and ffprobe on PATH. The development Mock engine runs on CPU and requires neither Tela nor a GPU. |
+| **GPU inference** | Linux, an NVIDIA GPU and driver supported by the chosen Tela build, NVML, Tela CLI, and local model weights. Allow enough VRAM, system RAM, and disk for the selected model and workload. The current adapter mappings reference Tela **v0.5.24**. The hardware validation target is an **RTX 4090 with 24 GB VRAM**. |
+
+## Quick Start
+
+### Run locally with the CPU Mock engine
+
+Replace `<GITHUB_REPOSITORY_URL>` with the project's GitHub clone URL. The server project lives at the root of the directory used by the commands below.
+
+```bash
+git clone '<GITHUB_REPOSITORY_URL>' DramaForge-Server
+cd DramaForge-Server
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` and set `DF_API_KEY` to your own secret. Keep `DF_ENVIRONMENT=development` for Mock jobs. You can keep the default SQLite file and storage root or set `DF_DATABASE_URL` and `DF_STORAGE_ROOT` before installation and migration.
+
+```bash
+./scripts/install.sh
+./scripts/migrate.sh upgrade
+./scripts/doctor.sh
+./scripts/start.sh --foreground
+```
+
+The installer creates or reuses `.venv`, installs runtime dependencies, and creates managed storage directories. Set `DF_INSTALL_PYTHON` to select a Python interpreter when creating a new environment. An NVML warning is expected on a CPU-only development host.
+
+In a second terminal, check readiness and submit a Mock job. Set `DF_API_KEY` in the client shell to the value configured in `.env`.
+
+```bash
+base=http://127.0.0.1:8766
+curl -fsS "$base/health"
+curl -fsS "$base/ready"
+
+curl -fsS "$base/v1/dev/mock-jobs" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"parameters":{"example":true}}'
+```
+
+Use the returned `job_id` with the [status and download commands](#check-cancel-or-download-a-job). A completed Mock job produces a PNG fixture.
+
+### Configure Linux GPU inference
+
+1. Install the NVIDIA driver, the [Tela v0.5.24 CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md), and the local weights for the profiles you intend to use. From the server directory, run `./scripts/install.sh --gpu` to install the NVML Python dependency.
+2. Copy `configs/models.example.yaml` to `models.yaml`. Set `DF_TELA__EXECUTABLE` to the trusted Tela binary or PATH command, `DF_TELA__MODEL_ROOT` to the absolute model root, and `DF_TELA__MODELS_FILE=./models.yaml`. Edit the profile paths to match the installed weights.
+3. Run `./scripts/migrate.sh upgrade` on the configured database, then run `./scripts/doctor.sh` and `./scripts/tela-doctor.sh --output ./tela-capabilities.json`. The Tela diagnostic records version, help flags, and device details. Choose a new report path for each run.
+4. Use the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) to verify the target GPU, binary, weights, and request combinations. The guide covers running `./scripts/tela-accept.sh` against a copy of the [example acceptance plan](configs/tela-acceptance.example.json) and reviewing its report before enabling a model.
+5. Save only the reviewed verification records in the matching profiles, enable those profiles and `DF_TELA__ENABLED=true`, and start the service. Use `DF_ENVIRONMENT=production` for deployment and a non-placeholder API key. Check `/ready` and the authenticated `/v1/capabilities` after launch.
+
+For background operation, use `./scripts/start.sh --background`, `./scripts/status.sh`, `./scripts/stop.sh`, and `./scripts/restart.sh --background`. Use `./scripts/backup.sh` for a SQLite snapshot. Follow the deployment guide when upgrading or backing up an existing instance. [Linux deployment](docs/deployment-linux.md)
+
+## Configuration
+
+Process environment variables override `.env`, which overrides YAML. The service reads `config.yaml` in the server directory by default. Set `DF_CONFIG_FILE` in the process environment to select another YAML file. Restart the service after changing settings or model profiles.
+
+| File | Purpose |
+| --- | --- |
+| [`.env.example`](.env.example) | Environment template, including the API key placeholder, bind address, database, storage, media tools, scheduler, and optional GPU and Tela overrides. |
+| [`configs/config.example.yaml`](configs/config.example.yaml) | YAML template for the same service settings. Environment variables can override YAML sections. |
+| [`configs/models.example.yaml`](configs/models.example.yaml) | Operator-managed model IDs, local weights, resource requirements, presets, defaults, limits, and per-profile hardware verification. |
+
+| Area | Settings and defaults |
+| --- | --- |
+| Server and authentication | `DF_HOST=127.0.0.1`, `DF_PORT=8766`, `DF_ENVIRONMENT=development`, `DF_LOG_LEVEL`, and `DF_API_KEY`. Replace the sample key. |
+| Database and storage | `DF_DATABASE_URL=sqlite+aiosqlite:///./data/database/dramaforge.db` and `DF_STORAGE_ROOT=./data`. Use writable paths and keep assets and temporary files on the same local filesystem. |
+| Media | `DF_FFMPEG_BINARY`, `DF_FFPROBE_BINARY`, upload and media limits, and `DF_MIN_FREE_BYTES` for the upload capacity threshold. |
+| Tela CLI and models | `DF_TELA__ENABLED`, `DF_TELA__EXECUTABLE`, `DF_TELA__MODEL_ROOT`, and `DF_TELA__MODELS_FILE`. Configure image and video execution timeouts separately with `DF_TELA__EXECUTION_TIMEOUT_SECONDS` and `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS`. |
+| GPU | `gpu.allowed_devices` (UUIDs or device indices), `gpu.min_free_vram_mb`, lease timing, and an optional lock directory. The scheduler uses one exclusive lease per GPU. VRAM thresholds are scheduling policy. |
+| Scheduler | `DF_JOB_MAX_ATTEMPTS`, `DF_JOB_EXECUTION_TIMEOUT_SECONDS`, `DF_SCHEDULER_POLL_INTERVAL_SECONDS`, and `DF_SCHEDULER_SHUTDOWN_TIMEOUT_SECONDS`. |
+
+Tela and the example profiles start disabled. The service checks the operator's verification against the actual CLI version and required flags, SHA256 fingerprints of the binary and weights, and an allowed GPU UUID visible through NVML. Acceptance reports can bind verification to the profile and exact generation parameters. Check image `available_tasks` and video `available_cases` on the model cards, and submit requests within the verified parameter range.
+
+## API Reference
+
+[Swagger UI](http://127.0.0.1:8766/docs) · [OpenAPI JSON](http://127.0.0.1:8766/openapi.json)
+
+Every `/v1` route uses `Authorization: Bearer <DF_API_KEY>`. Health, readiness, and API documentation are public on the configured listener.
+
+| Purpose | Method and path |
+| --- | --- |
+| Liveness and readiness | `GET /health`, `GET /ready` |
+| Service and engine status | `GET /v1/system/info`, `GET /v1/capabilities`, `GET /v1/engines/tela/status` |
+| Model list and capability card | `GET /v1/models`, `GET /v1/models/{model_id}` |
+| Image and video generation | `POST /v1/images/generations`, `POST /v1/videos/generations` |
+| Job list and status | `GET /v1/jobs`, `GET /v1/jobs/{job_id}` |
+| Cancel and retry | `POST /v1/jobs/{job_id}/cancel`, `POST /v1/jobs/{job_id}/retry` |
+| Attempts, logs, and primary output | `GET /v1/jobs/{job_id}/attempts`, `GET /v1/jobs/{job_id}/logs`, `GET /v1/jobs/{job_id}/content` |
+| Upload and inspect assets | `POST /v1/assets`, `GET /v1/assets/{asset_id}` |
+| Download and delete assets | `GET /v1/assets/{asset_id}/content`, `DELETE /v1/assets/{asset_id}` |
+| Asset relationships | `GET /v1/assets/{asset_id}/sources`, `GET /v1/assets/{asset_id}/derivations` |
+| GPU status and leases | `GET /v1/gpu/status`, `GET /v1/gpu/leases` |
+| Storage status | `GET /v1/storage/status` |
+| Development Mock submission | `POST /v1/dev/mock-jobs` (development and test environments) |
+
+### Upload a reference image
+
+Run the examples from the server directory and set `DF_API_KEY` in the client shell. Use a local static PNG named `reference.png` or adjust the file path. The multipart field is `file`. Both new and deduplicated uploads return an asset `id`.
+
+```bash
+base=http://127.0.0.1:8766
+reference_id=$(curl -fsS "$base/v1/assets" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -F 'file=@reference.png;type=image/png' |
+  .venv/bin/python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+```
+
+### Submit image and video jobs
+
+The three H3 examples require the matching profile IDs to be configured, verified for the requested modes and parameters on Linux, and enabled. The [CPU Mock path](#run-locally-with-the-cpu-mock-engine) exercises scheduling and download on a development machine.
+
+**Text-to-image**
+
+```bash
+curl -fsS "$base/v1/images/generations" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: h3-text-image-01' \
+  -d '{"model_id":"h3-image-int8","prompt":"A ceramic bowl on a wooden table","width":1024,"height":1024,"seed":42}'
+```
+
+**Single-reference image generation**
+
+```bash
+curl -fsS "$base/v1/images/generations" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: h3-ref-image-01' \
+  -d '{"model_id":"h3-image-int8","prompt":"Reimagine this scene at dusk","width":1024,"height":1024,"seed":42,"reference_asset_ids":["'"$reference_id"'"]}'
+```
+
+For multi-reference image generation, supply multiple asset IDs in `reference_asset_ids` in the intended order.
+
+**Silent text-to-video with FL2VA**
+
+```bash
+curl -fsS "$base/v1/videos/generations" \
+  -H "Authorization: Bearer $DF_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: h3-fl2va-video-01' \
+  -d '{"model_id":"h3-fl2va-int8","mode":"text_to_video","prompt":"Ripples move across a lake at dusk","width":768,"height":512,"frames":73,"seed":42,"audio_mode":"none"}'
+```
+
+The generation routes return HTTP `202 Accepted` and JSON such as `{"job_id":"<job-id>","status":"queued","idempotent_reuse":false}`. Reuse an `Idempotency-Key` only for the same request. A different payload with the same key returns HTTP `409`.
+
+### Check, cancel, or download a job
+
+```bash
+job_id='<job_id from submission>'
+curl -fsS "$base/v1/jobs/$job_id" -H "Authorization: Bearer $DF_API_KEY"
+```
+
+Poll the job detail for `status`, `progress`, and `output_asset_id`. To cancel a queued or running job, use the following command while the job is still cancelable.
+
+```bash
+curl -fsS -X POST "$base/v1/jobs/$job_id/cancel" \
+  -H "Authorization: Bearer $DF_API_KEY"
+```
+
+When a job reaches `completed`, download its primary output. Use `result.png` for image or Mock jobs and `result.mp4` for video jobs.
+
+```bash
+curl -fsS "$base/v1/jobs/$job_id/content" \
+  -H "Authorization: Bearer $DF_API_KEY" -o result.png
+```
+
+## Project Structure
+
+```text
+DramaForge-Server/
+├── app/
+│   ├── main.py       # FastAPI setup, service routes, and startup
+│   ├── api/          # Generation request handlers
+│   ├── config/       # Environment and YAML settings
+│   ├── database/     # Async SQLite models and repositories
+│   ├── engines/      # Engine interface, Mock engine, and Tela adapters
+│   ├── gpu/          # NVML, device policy, locks, and leases
+│   ├── media/        # Media probing and validation
+│   ├── ops/          # Service lifecycle, diagnostics, and maintenance commands
+│   ├── services/     # Asset publication and relationships
+│   ├── storage/      # Cleanup and storage locking
+│   └── tasks/        # Persistent job state and scheduler
+├── configs/          # Service and model templates
+├── migrations/       # Alembic revision history
+├── scripts/          # Installation and service commands
+├── tests/            # Unit and integration suites
+└── docs/             # Deployment, APIs, and acceptance procedures
+```
+
+## Development
+
+Install the development dependencies into the project virtual environment. The local suites use temporary databases and storage, a CPU Mock engine, and simulated CLI and GPU devices for H3 integration. Keep FFmpeg and ffprobe installed so the suite can generate and inspect media fixtures.
+
+```bash
+./scripts/install.sh --dev
+.venv/bin/python -m pytest -q
+.venv/bin/python -m ruff check .
+.venv/bin/python -m mypy app
+.venv/bin/python -m compileall app
+```
+
+For schema changes, point the configuration at a development database, generate a revision, and review it before applying the migration. [Database migrations](docs/database-migrations.md)
+
+```bash
+.venv/bin/python -m alembic revision --autogenerate -m "describe schema change"
+./scripts/migrate.sh upgrade
+```
+
+## Roadmap
+
+- [x] Core FastAPI service
+- [x] Database schema and migrations
+- [x] Media asset management
+- [x] Persistent job scheduler
+- [x] Exclusive GPU resource management
+- [x] Tela CLI execution engine
+- [x] H3 Image adapter
+- [x] H3 Video adapters
+- [x] Deployment and operations tools
+- [ ] Linux RTX 4090 hardware validation
+- [ ] Real-world image and video generation benchmarks
+- [ ] Video face detection and tracking
+- [ ] Temporal face mask generation
+- [ ] H3 FaceFix integration
+- [ ] SeedVR2 video upscaling
+- [ ] Batch inference optimization
+- [ ] DramaForge Desktop integration
+
+## Documentation
+
+| Topic | Guides |
+| --- | --- |
+| Deploy and operate | [Linux deployment](docs/deployment-linux.md) · [Database migrations](docs/database-migrations.md) |
+| Media and scheduling | [Media assets](docs/media-assets.md) · [Job scheduler](docs/job-scheduler.md) · [GPU scheduler](docs/gpu-scheduler.md) |
+| Configure inference | [Tela CLI integration](docs/tela-cli.md) · [Tela CLI capabilities](docs/tela-cli-capabilities.md) · [H3 Image](docs/h3-image.md) · [H3 Video](docs/h3-video.md) |
+| Review validation | [Phase 1 acceptance](docs/phase1-acceptance.md) · [Phase 2 Linux acceptance](docs/phase2-acceptance.md) · [Phase 2 development status](PHASE2_STATUS.md) |
+
+## Security
+
+- The API uses a shared Bearer key. Production requires a non-placeholder key. The default listener is loopback. For remote access, configure TLS and access restrictions before exposing the service.
+- Operators choose the trusted Tela binary and control model paths. Clients submit asset IDs and generation parameters. The service stages inputs and outputs in separate attempt directories, builds an argument vector, and launches the CLI directly without a shell.
+- The runner checks job ownership and the exclusive GPU lease before launching Tela. An unconfirmed process exit or unknown GPU state can keep a lease blocked.
+- Tela runs offline using the configured local weights, with automatic downloads disabled. This deployment model is a single self-hosted instance with one server worker and a shared asset store.
+
+## Contributing
+
+Open an Issue for a bug report or feature request. For bugs, include reproduction steps, relevant versions, and sanitized logs. For features, describe the workflow and the expected API behavior. In a pull request, explain what changed, run the development checks, and keep API examples and both README translations in sync. Include the relevant test results and state whether inference checks used simulated devices or real hardware.
+
+## Acknowledgements
+
+DramaForge-Server is an independent integration. Thanks to [Tela](https://github.com/sfumato-ai/tela), [MiniMax H3](https://github.com/MiniMax-AI/MiniMax-H3), [MiniMax H3 Image](https://github.com/MiniMax-AI/MiniMax-H3-Image), [FastAPI](https://fastapi.tiangolo.com/), [SQLAlchemy](https://www.sqlalchemy.org/), [FFmpeg](https://ffmpeg.org/), and [Pillow](https://python-pillow.org/).
+
+## License
+
+A code license has yet to be provided in this repository. Check with the maintainers for code reuse and redistribution terms. Third-party inference tools, models, and weights are governed by their own terms.

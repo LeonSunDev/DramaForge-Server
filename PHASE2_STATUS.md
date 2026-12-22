@@ -64,3 +64,23 @@ DramaForge-Server 使用纯 Tela CLI 架构。此前的 Tela HTTP 适配预留�
 | `compileall app` | 退出码 0 |
 
 测试使用独立模拟 CLI、模拟 GPU 和 FFmpeg 实际生成的小尺寸 MP4，覆盖参数映射、时间轴、音频、封面流拒绝、取消、超时、重试和下载。四个视频模型示例均默认禁用。本地缺少目标 Tela CLI 与 NVIDIA GPU，真实权重加载、各模式画面和音频表现、实际显存峰值及 GPU 回收待 [RTX 4090 实机验收](docs/h3-video.md#rtx-4090-实机验收)。
+
+## Phase 2.4 Linux 验收工具与性能观测
+
+- `scripts/tela-doctor.sh` 导出系统、依赖、CPU 架构、内存与磁盘、目标版本和帮助、缺失参数、模型依赖与 NVML 信息的脱敏 JSON。已有模型路径可通过显式模型目录白名单使用受控符号链接。
+- `scripts/tela-accept.sh` 在 Linux 本机持有与服务相同的存储锁后，使用现有 SQLite 队列、GPU 锁与租约、CLI 监督进程和资产发布机制执行专用验收任务。基准计划支持重复与交替执行。取消、超时及无法确认终止时遵守现有 GPU 回收规则。
+- 报告记录排队、GPU 等待、CLI 启动和监督总时长、媒体校验、发布、任务总时长、产物元数据与 GPU 前后及采样状态。尚未核实的模型加载、推理、VAE 和编码分项返回 `null`。峰值为整卡占用的样本最大值。
+- 真实候选要求产物合格、租约释放、GPU 空闲并看到 CLI PID 在目标设备上。候选绑定当前配置、权重指纹及执行参数组合。操作者核对结果后手工启用，工具不改模型启用状态。模拟报告不生成启用候选。
+- 新增 `app/ops/tela_acceptance.py`、`app/ops/tela_diagnostics.py`、`scripts/tela-accept.sh`、`configs/tela-acceptance.example.json`、`tests/test_tela_acceptance.py` 与 `docs/phase2-acceptance.md`。
+- 修改 `app/config/settings.py`、`app/api/v1/{images,videos}.py`、`app/engines/tela/{command_builder,doctor,engine,executor}.py`、`app/engines/tela/models/{catalog,h3_image,h3_video}.py`、`app/tasks/{runner,service}.py`、`configs/config.example.yaml`、`.env.example`、`docs/h3-image.md`、`docs/h3-video.md` 及本文件。
+- Alembic head 仍为 `e56117ac409a`。本地诊断使用临时 SQLite 地址及存储配置，返回 `Darwin`、`TELA_NOT_INSTALLED` 和 `NVMLError_LibraryNotFound`，并列出五个模型示例。未生成真实推理验收结果。
+
+| 命令 | 实际结果 |
+| --- | --- |
+| `.venv/bin/python -m pytest --collect-only -q` | 收集 171 项，新增 7 项 |
+| `.venv/bin/python -m pytest -q` | 171 通过，0 失败，109 条依赖弃用警告 |
+| `.venv/bin/python -m ruff check .` | All checks passed |
+| `.venv/bin/python -m mypy app` | Success，52 个源码文件 |
+| `.venv/bin/python -m compileall app` | 退出码 0 |
+
+RTX 4090 上的目标 CLI、实际权重、图片和视频各模式、连续运行耗时、GPU 映射及回收均待 [Linux 实机验收](docs/phase2-acceptance.md)。`--shots` / `--guides` 分析已记录，批量吞吐和中途失败行为待实机数据。

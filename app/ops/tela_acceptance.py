@@ -262,7 +262,7 @@ async def execute_case(
         model_config={**prepared.model.snapshot(), "acceptance_fingerprints": prepared.fingerprints},
     )
     job_id = created.job.id
-    samples = []
+    samples: list[dict[str, Any]] = []
     skipped_samples = 0
     first_notice = None
     canceled = False
@@ -277,7 +277,7 @@ async def execute_case(
         if not canceled:
             if (
                 case.cancel_after_seconds is not None and job.status == "running" and first_notice is None
-                and any(row.message.startswith("tela_cli_started ") for row in await runner.service.events(job_id))
+                and (job.current_stage or "").startswith("tela_cli_started ")
             ):
                 first_notice = monotonic()
             if stop.is_set() or (first_notice is not None and case.cancel_after_seconds is not None

@@ -13,6 +13,7 @@ tela:
   executable: tela
   working_directory: null
   model_root: /model
+  model_allowed_roots: [] # Optional additional read-only directories for model links.
   models_file: null # Set to the administrator-owned Tela model profiles YAML.
   execution_timeout_seconds: 1800
   video_execution_timeout_seconds: 3600
