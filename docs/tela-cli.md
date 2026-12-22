@@ -1,0 +1,32 @@
+# Tela CLI 推理执行器
+
+DramaForge Desktop 通过 DramaForge-Server 的 HTTP API 提交任务。服务用现有 SQLite 队列和 GPU 租约调度独立 Tela CLI 子进程，直接使用服务控制的本地输入和输出文件。部署只需 Tela CLI 可执行文件及目标模型目录。旧的 `DF_TELA_URL` 和 YAML `tela.url` 仍可读取，已弃用且不会建立连接。独立运行的旧 Tela Server 或其他 CUDA 进程可能阻止取得租约。
+
+## 配置及实机诊断
+
+`configs/config.example.yaml` 中的 `tela` 配置默认关闭。`DF_TELA__EXECUTABLE` 可指向 Linux 上的绝对路径，包括独立虚拟环境的 `bin/tela`。裸命令只在 PATH 的绝对目录中查找。服务端负责设置 `model_root`；可选 `working_directory` 是管理员控制的启动目录，默认让推理进程在当前 attempt 目录运行。通过 `tela.models_file` 加载 H3 Image 与 H3 Video 配置。启用条件和 Linux 验收命令见 [H3 Image](h3-image.md)。
+
+```bash
+command -v tela
+DF_TELA__EXECUTABLE=/srv/tela/.venv/bin/tela ./scripts/tela-doctor.sh
+DF_TELA__EXECUTABLE=/srv/tela/.venv/bin/tela ./scripts/tela-doctor.sh --output ./tela-capabilities-linux.json
+```
+
+诊断读取版本和帮助，只有主帮助列出 `render` 或 `doctor` 时才查询各自帮助。另采集模型目录是否存在、NVML、驱动、GPU UUID、显存及可观察的旧服务进程。进程清单无法读取时标为未知。脱敏报告可保存为新文件供操作者核对。参数证据见 [CLI 能力表](tela-cli-capabilities.md)。
+
+## 安全执行与租约
+
+- 映射由服务端代码持有，校验结构化参数、模型 ID、checkpoint 与 attempt 树。子进程接收独立 argv，保留引号、换行及 Unicode 字符。H3 Image 把原文写入 attempt 独占的私有文件，并向 CLI 传递由服务生成的 `@file` 引用。输入使用 attempt 副本，输出只从 `output/` 中选取普通文件并由 AssetService 验证媒体及登记。
+- 进程启动前核验当前 claim、独占 GPU 租约和新鲜 NVML 状态。用租约 UUID 设置 CUDA 环境变量 `CUDA_VISIBLE_DEVICES`，只传必要的运行时环境。Tela 离线和模型根设置见 [v0.5.24 模型目录和离线说明](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md#model-directory--weights)。路径校验约束服务生成的路径。配置的可信 CLI 仍以服务用户权限运行。
+- 服务以独立 session 启动进程组内的监督进程，由监督进程启动 Tela。取消、超时和服务控制管道关闭走同一流程。监督进程只向自身所在组发 TERM，并在宽限期结束后必要时对同组发 KILL。服务读取实际 CLI PID、PGID、退出码及回收状态。历史 PID 只用于诊断。
+- 确认进程组停止后，再用新的 NVML 样本核对所租 GPU 的计算进程。进程停止无法确认、设备状态未知或还有计算进程时，任务转为 `interrupted` 并保留阻塞租约。进程组无法证明主动脱离 session 的工作结束，目标 CLI 的进程树行为仍需实机验证。
+
+## 日志与结果
+
+实时读取 stdout 和 stderr，将有界日志写入 `logs/tela.log`。`log_buffer_bytes` 限制写盘量和内存缓存。进程摘要保存在 `logs/tela-execution.json`，SQLite 中的 job、attempt 和 lease 记录可追溯所有权。claim token 保留在 SQLite。阶段通过既有任务日志 API 返回，Tela 任务还提供最近五次 attempt 的受限日志。未知终止状态会保留现场，确认安全时清理提示词文件、参考图和输出副本，已发布资产继续由资产模块管理。
+
+目标版本尚无验证过的百分比格式，`progress` 保持 `null`。退出码为 0 且文件存在也需要进一步校验媒体内容。每个 attempt 启动新的 Tela 进程，可能重复加载模型并增加延迟。批量与跨进程模型复用须在目标版本和实际负载下核对。
+
+Phase 2.2 的图片任务只接收一张能实际解码的静态 PNG。尺寸必须等于任务快照中的宽高。后处理通过现有资产事务保存 PNG、SHA256 和媒体元数据，并同时登记任务输出关联。
+
+Phase 2.3 在同一个执行器中映射 FL2VA / Ref2VA，视频使用独立执行超时和 MP4 结果校验。按模式和音频组合开放模型的步骤见 [H3 Video](h3-video.md)。

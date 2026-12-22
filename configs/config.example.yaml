@@ -1,0 +1,54 @@
+server:
+  host: 127.0.0.1
+  port: 8766
+  environment: development
+  log_level: info
+auth:
+  api_key: replace-with-local-secret
+database:
+  url: sqlite+aiosqlite:///./data/database/dramaforge.db
+tela:
+  enabled: false
+  mode: cli
+  executable: tela
+  working_directory: null
+  model_root: /model
+  models_file: null # Set to the administrator-owned Tela model profiles YAML.
+  execution_timeout_seconds: 1800
+  video_execution_timeout_seconds: 3600
+  termination_grace_seconds: 15
+  capability_probe_timeout_seconds: 15
+  log_buffer_bytes: 1048576
+storage:
+  root: ./data
+  max_upload_mb: 1024
+  min_free_bytes: 0
+  cleanup:
+    temporary_retention_seconds: 86400
+    orphan_retention_seconds: 86400
+    dry_run: true
+media:
+  ffmpeg_binary: ffmpeg
+  ffprobe_binary: ffprobe
+  probe_timeout_seconds: 30
+  max_upload_bytes: 1073741824
+  max_image_pixels: 40000000
+  max_video_duration_seconds: 600
+  max_audio_duration_seconds: 1800
+scheduler:
+  max_attempts: 3
+  execution_timeout_seconds: 900
+  poll_interval_seconds: 0.1
+  shutdown_timeout_seconds: 10
+gpu:
+  enabled: true
+  allowed_devices: []
+  max_concurrent_jobs_per_device: 1
+  exclusive_mode: true
+  min_free_vram_mb: 1024
+  lease_heartbeat_seconds: 5
+  lease_timeout_seconds: 30
+  acquisition_timeout_seconds: 300
+  monitor_interval_seconds: 2
+  # Defaults to storage.root/runtime/gpu-locks.
+  lock_directory: null
