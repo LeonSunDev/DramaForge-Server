@@ -86,7 +86,10 @@ async def probe_cli(
 
         help_text = await probe("help", ("--help",))
         raw_version = await probe("version", ("--version",))
-        match = re.search(r"(?im)^\[(?:stdout|stderr)\]\s*(?:tela\s+(?:version\s+)?)?v?(\d+\.\d+\.\d+)\b", raw_version)
+        match = re.search(
+            r"(?im)^\[(?:stdout|stderr)\]\s*(?:(?:sfumato\s+)?tela\s+(?:version\s+)?)?v?(\d+\.\d+\.\d+)\b",
+            raw_version,
+        )
         if match is not None:
             report["version"] = match.group(1)
         for command in ("render", "doctor"):
