@@ -241,6 +241,7 @@ def install(args: argparse.Namespace) -> None:
         make_storage,
         upgrade_database,
     )
+    from app.ops.ffmpeg_install import ensure_ffmpeg
     from app.ops.install_config import initialize
     from app.ops.service import Runtime
     from app.ops.tela_diagnostics import diagnostic_report
@@ -254,6 +255,8 @@ def install(args: argparse.Namespace) -> None:
         except OpsError:
             print(f"{'Tela Installation':25} Failed", file=sys.stderr)
             raise
+    stage("Checking FFmpeg and ffprobe")
+    ensure_ffmpeg(load_settings(), stage)
     stage("Initializing configuration and checking media tools")
     config, created_key = initialize(args)
     stage("Detecting and validating Tela CLI")

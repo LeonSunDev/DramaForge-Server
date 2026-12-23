@@ -5,7 +5,7 @@ import sys
 from dataclasses import asdict
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from shutil import disk_usage, which
+from shutil import disk_usage
 from typing import TYPE_CHECKING
 
 from app.ops import OpsError
@@ -77,9 +77,12 @@ def doctor(config: "Settings") -> int:
         check("PASS", "Configuration", f"{config.environment}; listen {config.host}:{config.port}")
     except ValueError:
         check("FAIL", "Configuration", "Invalid or placeholder API key")
+    from app.ops.ffmpeg_install import probe_tool
+
     for label, binary in (("FFmpeg", config.ffmpeg_binary), ("ffprobe", config.ffprobe_binary)):
-        executable = which(binary)
-        check("PASS" if executable else "FAIL", label, executable or "Executable not found")
+        result = probe_tool(binary)
+        detail = f"{result[0]} ({result[1]})" if result else f"{binary}: missing or failed -version check"
+        check("PASS" if result else "FAIL", label, detail)
     heads = expected_heads()
     try:
         revision = current_revision(database_path(config))

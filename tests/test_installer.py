@@ -46,6 +46,10 @@ def checkout(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         'exit "${TEST_INSTALL_EXIT:-0}"\n'
     )
     uv.chmod(0o700)
+    for name in ("ffmpeg", "ffprobe"):
+        executable = tools / name
+        executable.write_text(f'#!/bin/sh\nprintf "%s\\n" "{name} version 7.1"\n')
+        executable.chmod(0o700)
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith("DF_")}
     env.update(
         PATH=f"{tools}{os.pathsep}{env['PATH']}", PYTHONPATH=str(tools), PYTHONDONTWRITEBYTECODE="1",
@@ -243,7 +247,7 @@ def test_install_rejects_writer_and_reuses_verified_backup_flow(checkout, tmp_pa
 @pytest.mark.parametrize(
     ("env_key", "value", "message"),
     [("TEST_INSTALL_EXIT", "42", "Dependency installation failed"),
-     ("DF_FFPROBE_BINARY", "nonexistent-ffprobe", "ffprobe is missing"),
+     ("DF_FFPROBE_BINARY", "nonexistent-ffprobe", "failed its -version check"),
      ("DF_API_KEY", "replace-with-local-secret", "Export a valid non-placeholder DF_API_KEY"),
      ("DF_DATABASE_URL", "invalid-database", "Invalid configuration"),
      ("DF_PORT", "99999", "Invalid configuration")],

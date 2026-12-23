@@ -4,7 +4,7 @@
 
 ## 一键安装
 
-准备 Python 3.11+ 及其 `venv`、SQLite 3.35+、FFmpeg 和 ffprobe。安装器优先使用可用的 uv，否则使用虚拟环境中的 pip。系统缺少这些工具时，通过系统包管理器安装。
+准备 Python 3.11+ 及其 `venv`、SQLite 3.35+。`scripts/install.sh` 会先验证已配置的 FFmpeg 和 ffprobe；缺少默认工具时，会按 Ubuntu/Debian、Fedora/RHEL 或 Arch 使用对应包管理器安装，macOS 使用 Homebrew。Linux 非 root 账户需要 `sudo`。已有 `DF_FFMPEG_BINARY` / `DF_FFPROBE_BINARY` 自定义路径会保留；无效的自定义路径会明确报错。`--check` 和 `scripts/doctor.sh` 只验证，不安装系统依赖。Python 包安装器优先使用可用的 uv，否则使用虚拟环境中的 pip。
 
 ```bash
 git clone https://github.com/LeonSunDev/DramaForge-Server.git

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# app.ops.install handles FFmpeg installation; --check remains read-only.
 cd "$(dirname "$0")/.."
 umask 077
 

@@ -75,15 +75,26 @@ def host_info(root: Path) -> dict[str, Any]:
     }
 
 
-def tool_version(binary: str) -> str | None:
+def tool_details(binary: str) -> tuple[str, str] | None:
     found = shutil.which(binary)
     if found is None:
         return None
     try:
-        result = subprocess.run([found, "-version"], capture_output=True, text=True, check=True, timeout=3)
+        result = subprocess.run([found, "-version"], capture_output=True, text=True, check=False, timeout=3)
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return None
-    words = result.stdout.split(maxsplit=3)
+    if result.returncode != 0:
+        return None
+    output = result.stdout or result.stderr
+    version_line = next((line.strip() for line in output.splitlines() if line.strip()), "version output unavailable")
+    return found, version_line
+
+
+def tool_version(binary: str) -> str | None:
+    details = tool_details(binary)
+    if details is None:
+        return None
+    words = details[1].split(maxsplit=3)
     return " ".join(words[:3]) if len(words) >= 3 and words[1] == "version" else None
 
 

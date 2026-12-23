@@ -112,6 +112,8 @@ bash scripts/install.sh --gpu --start
 
 安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用兼容 CLI；找不到 Tela 时，会将官方固定版本 v0.5.24 安装到 `tools/tela/`，并把确认后的绝对路径保存到 `.env`。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载任何模型权重、启用未经实机验证的模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
 
+安装阶段会运行 FFmpeg 和 ffprobe 的版本检查。默认工具不可用时，安装器会根据系统使用包管理器（Ubuntu/Debian 使用 apt-get，Fedora/RHEL 使用 dnf 或 yum，Arch 使用 pacman，macOS 使用 Homebrew）。Linux root 用户直接安装，其他用户通过 sudo 安装。自定义的 `DF_FFMPEG_BINARY` 和 `DF_FFPROBE_BINARY` 路径会保留并要求通过验证。`--check` 和 `scripts/doctor.sh` 只检查，不安装系统依赖。
+
 新建模型配置和 Tela 推理保持禁用，等待真实硬件验收。已有模型目录、`TELA_MODELS`、权重及软链接均会保留。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立兼容版本。`--tela-version VERSION` 指定版本，`--tela-install-dir PATH` 指定独立安装前缀。
 
 安装摘要会列出 GPU UUID、架构、总显存与空闲显存、驱动、系统内存和初始预算建议：8 GB 显存建议 6 GiB，12 GB 建议 10 GiB，16 GB 建议 14 GiB，24 GB 建议 20 GiB。其他显存规格按实际空闲显存并预留安全空间计算。这些数值仅供初始配置，不能替代推理验收。请在实机验收前为每个模型指定固定 `vram_budget`；独占 GPU 租约会在执行前复核空闲显存。模型可配置 Tela 的 `ram_budget` 与 `spill_dir`。INT8/INT4 预设要求权重类型匹配，服务不会下载 INT4 权重或转换 INT8 权重。Tela v0.5.24 官方[版本化 CLI 文档](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md)包含 `--vram-budget`、`--ram-budget`、`--spill-dir` 和 H3 INT4 量化说明。
