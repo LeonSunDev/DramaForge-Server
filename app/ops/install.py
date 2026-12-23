@@ -15,7 +15,7 @@ from app.ops import OpsError
 
 VENV = Path(".venv")
 PYTHON = VENV / "bin" / "python"
-DEFAULT_TELA_VERSION = "0.5.24"
+DEFAULT_TELA_VERSION = "latest"
 
 
 def port_number(value: str) -> int:
@@ -41,7 +41,7 @@ def arguments() -> argparse.Namespace:
     tela = parser.add_mutually_exclusive_group()
     tela.add_argument("--install-tela", action="store_true", help="Install Tela or add a separate version if the existing CLI is incompatible")
     tela.add_argument("--skip-tela", action="store_true", help="Skip automatic Tela downloads")
-    parser.add_argument("--tela-version", metavar="VERSION", help=f"Use a specific Tela release (default v{DEFAULT_TELA_VERSION})")
+    parser.add_argument("--tela-version", metavar="VERSION", help="Use a specific Tela release (default: latest)")
     parser.add_argument("--tela-install-dir", type=Path, metavar="PATH", help="Set the separate Tela prefix (default tools/tela)")
     parser.add_argument("--host", metavar="HOST", help="Set the listener (default 127.0.0.1)")
     parser.add_argument("--port", type=port_number, metavar="PORT", help="Set the port (default 8766)")

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import subprocess
 from io import BytesIO
 from pathlib import Path
@@ -133,17 +131,18 @@ def test_official_install_uses_requested_version_and_independent_prefix(
     monkeypatch.setattr(tela_install.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(tela_install.shutil, "which", lambda name, path=None: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
     monkeypatch.setattr(tela_install.subprocess, "run", lambda *a, **k: nvidia_result())
-    target_version = requested or "0.5.24"
+    target_version = requested or "latest"
+    actual_version = "0.5.24" if requested is None else requested
     prefix = tmp_path / "isolated tela"
     created: list[Path] = []
 
     def fake_install(version: str, install_prefix: Path, settings: Settings):
         assert version == target_version
         assert install_prefix == prefix
-        executable = fake_tela(install_prefix / "bin" / "tela", version)
+        executable = fake_tela(install_prefix / "bin" / "tela", actual_version)
         created.append(executable)
         report = {
-            "version": version,
+            "version": actual_version,
             "probes": {"help": {"ok": True}, "render_help": {"ok": True}},
         }
         return executable, report
@@ -158,13 +157,13 @@ def test_official_install_uses_requested_version_and_independent_prefix(
 
     assert result.installation == "Installed"
     assert result.executable == prefix / "bin/tela"
-    assert result.version == target_version
-    assert result.compatibility == ("Compatible" if target_version == "0.5.24" else "Incompatible")
+    assert result.version == actual_version
+    assert result.compatibility == ("Compatible" if actual_version == "0.5.24" else "Incompatible")
     assert created and created[0].is_file()
     assert not (prefix / "TELA_MODELS").exists()
 
 
-def test_automatic_install_defaults_to_pinned_version_and_tools_directory(tmp_path: Path, monkeypatch) -> None:
+def test_automatic_install_defaults_to_latest_main_installer_and_tools_directory(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(tela_install.platform, "system", lambda: "Linux")
     monkeypatch.setattr(tela_install.platform, "machine", lambda: "x86_64")
@@ -174,17 +173,18 @@ def test_automatic_install_defaults_to_pinned_version_and_tools_directory(tmp_pa
 
     def fake_install(version: str, prefix: Path, settings: Settings):
         called.append((version, prefix))
-        executable = fake_tela(prefix / "bin" / "tela", version)
+        executable = fake_tela(prefix / "bin" / "tela", "0.6.1")
         return executable, {
-            "version": version,
+            "version": "0.6.1",
             "probes": {"help": {"ok": True}, "render_help": {"ok": True}},
         }
 
     monkeypatch.setattr(tela_install, "_run_official_installer", fake_install)
     result = tela_install.select(config(), args(gpu=True))
 
-    assert called == [("0.5.24", tmp_path / "tools/tela")]
+    assert called == [("latest", tmp_path / "tools/tela")]
     assert result.installation == "Installed"
+    assert result.version == "0.6.1" and result.compatibility == "Incompatible"
     assert result.driver == "570.86.10"
     assert result.gpu == "NVIDIA RTX 4090"
 
@@ -233,31 +233,32 @@ def test_read_only_check_reports_incompatible_cli_without_installing(tmp_path: P
     assert result.compatibility == "Incompatible"
 
 
-def test_official_installer_wrapper_isolated_and_publishes_only_after_validation(
-    tmp_path: Path, monkeypatch,
+@pytest.mark.parametrize(("requested", "expected_setting"), [("latest", "latest"), ("0.5.24", "v0.5.24")])
+def test_main_installer_wrapper_isolated_and_publishes_only_after_validation(
+    tmp_path: Path, monkeypatch, requested: str, expected_setting: str,
 ) -> None:
     prefix = tmp_path / "tools" / "tela"
 
-    def prepare(version: str, directory: Path) -> Path:
-        assert version == "0.5.24"
+    def prepare(directory: Path) -> Path:
         script = directory / "install.sh"
         script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         return script
 
     def run(command, *, cwd, env, **kwargs):
         assert command[0] == "/bin/sh"
-        assert env["TELA_VERSION"] == "v0.5.24"
+        assert env["TELA_VERSION"] == expected_setting
         assert env["TELA_INSTALL_DIR"] != str(prefix)
         assert env["TELA_OFFLINE"] == "1" and env["COMFYUI_MODELS"] == "off"
+        assert Path(env["DRAMAFORGE_TELA_STAGE"]) == cwd
         assert Path(env["TELA_MODELS"]).is_dir()
         assert env["HOME"] == str(cwd / "home")
         fake_tela(Path(env["TELA_INSTALL_DIR"]) / "bin" / "tela")
         return subprocess.CompletedProcess(command, 0, "installed", "")
 
-    monkeypatch.setattr(tela_release, "prepare_release", prepare)
+    monkeypatch.setattr(tela_release, "prepare_installer", prepare)
     monkeypatch.setattr(tela_install.subprocess, "run", run)
 
-    executable, report = tela_install._run_official_installer("0.5.24", prefix, config())
+    executable, report = tela_install._run_official_installer(requested, prefix, config())
 
     assert executable == prefix / "bin/tela"
     assert executable.is_file()
@@ -268,19 +269,19 @@ def test_official_installer_wrapper_isolated_and_publishes_only_after_validation
 def test_official_installer_failure_does_not_publish_partial_directory(tmp_path: Path, monkeypatch) -> None:
     prefix = tmp_path / "tools" / "tela"
 
-    def prepare(version: str, directory: Path) -> Path:
+    def prepare(directory: Path) -> Path:
         script = directory / "install.sh"
         script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         return script
 
-    monkeypatch.setattr(tela_release, "prepare_release", prepare)
+    monkeypatch.setattr(tela_release, "prepare_installer", prepare)
     monkeypatch.setattr(
         tela_install.subprocess, "run",
         lambda command, **kwargs: subprocess.CompletedProcess(command, 42, "", "simulated failure"),
     )
 
     with pytest.raises(OpsError, match="exit code 42"):
-        tela_install._run_official_installer("0.5.24", prefix, config())
+        tela_install._run_official_installer("latest", prefix, config())
 
     assert not prefix.exists()
 
@@ -297,12 +298,9 @@ def test_nonempty_existing_install_directory_is_never_overwritten(tmp_path: Path
     assert important.read_text() == "preserve"
 
 
-def test_release_download_is_allowlisted_and_verified(tmp_path: Path, monkeypatch) -> None:
+def test_latest_release_download_is_allowlisted(tmp_path: Path, monkeypatch) -> None:
     data = b"official tela archive fixture"
-    url = "https://github.com/sfumato-ai/tela/releases/download/v0.5.24/tela-linux-x86_64-cu128.tar.gz"
-    (tmp_path / "assets.json").write_text(json.dumps({url: {
-        "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-    }}), encoding="utf-8")
+    url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
     monkeypatch.setattr(tela_release, "open_upstream", lambda _: BytesIO(data))
     output = tmp_path / "archive.tar.gz"
 
@@ -313,33 +311,82 @@ def test_release_download_is_allowlisted_and_verified(tmp_path: Path, monkeypatc
         tela_release.download_selected(["https://example.invalid/tela.tar.gz", "-o", str(tmp_path / "other")], tmp_path)
 
 
-def test_official_release_network_failure_is_reported(monkeypatch, tmp_path: Path) -> None:
+def test_latest_release_download_retries_network_failures(tmp_path: Path, monkeypatch) -> None:
+    data = b"official tela archive fixture"
+    url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
+    calls = []
+
+    def open_download(_url: str):
+        calls.append(_url)
+        if len(calls) == 1:
+            raise URLError("temporary failure")
+        return BytesIO(data)
+
+    monkeypatch.setattr(tela_release, "open_upstream", open_download)
+    monkeypatch.setattr(tela_release.time, "sleep", lambda _: None)
+    output = tmp_path / "archive.tar.gz"
+
+    tela_release.download_selected([url, "-o", str(output)], tmp_path)
+
+    assert calls == [url, url]
+    assert output.read_bytes() == data
+
+
+def test_latest_release_download_stays_inside_installer_workspace(tmp_path: Path, monkeypatch) -> None:
+    url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
+    monkeypatch.setattr(tela_release, "open_upstream", lambda _: BytesIO(b"archive"))
+
+    with pytest.raises(OpsError, match="outside its temporary directory"):
+        tela_release.download_selected([url, "-o", str(tmp_path.parent / "outside.tar.gz")], tmp_path)
+
+
+def test_main_installer_network_failure_is_reported(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(tela_release, "open_upstream", lambda _: (_ for _ in ()).throw(URLError("offline")))
+    monkeypatch.setattr(tela_release.time, "sleep", lambda _: None)
 
     with pytest.raises(OpsError, match="Network download failed"):
-        tela_release.prepare_release("0.5.24", tmp_path)
+        tela_release.prepare_installer(tmp_path)
 
 
-def test_pinned_upstream_script_must_match_checksum(tmp_path: Path, monkeypatch) -> None:
-    release = {
-        "tag_name": "v0.5.24", "draft": False,
-        "assets": [{
-            "name": "tela-linux-x86_64-cu128.tar.gz", "size": 10,
-            "digest": "sha256:" + "a" * 64,
-            "browser_download_url": "https://github.com/sfumato-ai/tela/releases/download/v0.5.24/tela-linux-x86_64-cu128.tar.gz",
-        }],
-    }
-    script = b"#!/bin/sh\necho changed\n"
+def test_main_installer_fetch_retries_temporary_network_failure(monkeypatch, tmp_path: Path) -> None:
+    script = b'#!/bin/sh\nREPO="sfumato-ai/tela"\n'
+    calls = []
+
+    def open_installer(_url: str):
+        calls.append(True)
+        if len(calls) == 1:
+            raise URLError("temporary failure")
+        return BytesIO(script)
+
+    monkeypatch.setattr(tela_release, "open_upstream", open_installer)
+    monkeypatch.setattr(tela_release.time, "sleep", lambda _: None)
+
+    installer = tela_release.prepare_installer(tmp_path)
+
+    assert len(calls) == 2 and installer.read_bytes() == script
+
+
+def test_main_installer_is_fetched_from_official_main_branch(tmp_path: Path, monkeypatch) -> None:
+    script = b'#!/bin/sh\nREPO="sfumato-ai/tela"\n'
+    seen = []
 
     def read(url: str, subject: str, limit: int) -> bytes:
-        if "api.github.com" in url:
-            return json.dumps(release).encode()
+        seen.append((url, subject, limit))
         return script
 
     monkeypatch.setattr(tela_release, "read_upstream", read)
 
-    with pytest.raises(OpsError, match="install.sh failed its pinned SHA-256"):
-        tela_release.prepare_release("0.5.24", tmp_path)
+    installer = tela_release.prepare_installer(tmp_path)
+
+    assert seen == [(tela_release.MAIN_INSTALLER, "main branch install.sh", 128 * 1024)]
+    assert installer.read_bytes() == script
+
+
+def test_main_installer_rejects_unexpected_repository(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(tela_release, "read_upstream", lambda *_: b'#!/bin/sh\nREPO="someone/else"\n')
+
+    with pytest.raises(OpsError, match="unexpected format or repository"):
+        tela_release.prepare_installer(tmp_path)
 
 
 def test_cuda_preflight_checks_official_driver_floor(monkeypatch) -> None:

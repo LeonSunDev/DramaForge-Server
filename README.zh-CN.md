@@ -21,7 +21,7 @@ DramaForge-Server 是由 Tela CLI 驱动的统一 AI 媒体生成服务，提供
 
 DramaForge-Server 将本地图片和视频推理封装为带身份认证的 HTTP API。客户端可以上传源素材、提交耗时任务、查看进度并下载经过校验的产物。持久化任务队列和 GPU 独占租约负责单机推理调度，为 AI 动画、漫剧、短剧及其他影视内容制作流程提供推理基础设施。
 
-服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器会将官方 v0.5.24 安装到 `tools/tela/`。已存在的不兼容 CLI 会报告并保留。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 集成仍在计划中，其他客户端已可独立调用 HTTP API。
+服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器会获取 Tela 官方 `main/install.sh` 并安装最新 CLI 到 `tools/tela/`。安装后的 CLI 会与当前 v0.5.24 适配目标比对；其他版本会标为不兼容，且不代表已通过实机验收。已存在的不兼容 CLI 会报告并保留。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 集成仍在计划中，其他客户端已可独立调用 HTTP API。
 
 ## 为什么使用 DramaForge-Server
 
@@ -98,7 +98,7 @@ flowchart TD
 | 环境 | 要求 |
 | --- | --- |
 | **本地开发** | macOS 或 Linux，带 `venv` 和 `pip` 的 Python 3.11+，Python 内置 SQLite 3.35+，PATH 中包含 FFmpeg 和 ffprobe。开发用 Mock 引擎可在 CPU 上运行，无需 Tela 或 GPU。 |
-| **GPU 推理** | Linux、目标 Tela 构建支持的 NVIDIA GPU 和驱动、NVML、Tela CLI（安装器可安装 v0.5.24）和本地模型权重。按实际模型和工作负载预留显存、系统内存及磁盘空间。当前适配器映射以 Tela **v0.5.24** 为参考；RTX 3080 Ti 12 GB 与 RTX 4090 24 GB 都可验收。 |
+| **GPU 推理** | Linux、目标 Tela 构建支持的 NVIDIA GPU 和驱动、NVML、Tela CLI（默认使用官方 main 分支安装器；`--tela-version 0.5.24` 可指定当前适配目标）和本地模型权重。按实际模型和工作负载预留显存、系统内存及磁盘空间。当前适配器映射以 Tela **v0.5.24** 为参考；RTX 3080 Ti 12 GB 与 RTX 4090 24 GB 都可验收。 |
 
 ## 快速开始
 
@@ -110,11 +110,11 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用兼容 CLI；找不到 Tela 时，会将官方固定版本 v0.5.24 安装到 `tools/tela/`，并把确认后的绝对路径保存到 `.env`。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载任何模型权重、启用未经实机验证的模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
+安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用兼容 CLI；找不到 Tela 时，会运行官方 `main/install.sh` 并安装最新 CLI 到 `tools/tela/`。安装后的版本只有匹配当前 v0.5.24 适配目标时才会标为兼容；可用 `--tela-version 0.5.24` 指定该版本。确认后的绝对路径会保存到 `.env`。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载任何模型权重、启用未经实机验证的模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
 
 安装阶段会运行 FFmpeg 和 ffprobe 的版本检查。默认工具不可用时，安装器会根据系统使用包管理器（Ubuntu/Debian 使用 apt-get，Fedora/RHEL 使用 dnf 或 yum，Arch 使用 pacman，macOS 使用 Homebrew）。Linux root 用户直接安装，其他用户通过 sudo 安装。自定义的 `DF_FFMPEG_BINARY` 和 `DF_FFPROBE_BINARY` 路径会保留并要求通过验证。`--check` 和 `scripts/doctor.sh` 只检查，不安装系统依赖。
 
-新建模型配置和 Tela 推理保持禁用，等待真实硬件验收。已有模型目录、`TELA_MODELS`、权重及软链接均会保留。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立兼容版本。`--tela-version VERSION` 指定版本，`--tela-install-dir PATH` 指定独立安装前缀。
+新建模型配置和 Tela 推理保持禁用，等待真实硬件验收。已有模型目录、`TELA_MODELS`、权重及软链接均会保留。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立的 latest CLI。使用 `--tela-version 0.5.24` 可指定当前适配目标，`--tela-install-dir PATH` 可指定独立安装前缀。
 
 安装摘要会列出 GPU UUID、架构、总显存与空闲显存、驱动、系统内存和初始预算建议：8 GB 显存建议 6 GiB，12 GB 建议 10 GiB，16 GB 建议 14 GiB，24 GB 建议 20 GiB。其他显存规格按实际空闲显存并预留安全空间计算。这些数值仅供初始配置，不能替代推理验收。请在实机验收前为每个模型指定固定 `vram_budget`；独占 GPU 租约会在执行前复核空闲显存。模型可配置 Tela 的 `ram_budget` 与 `spill_dir`。INT8/INT4 预设要求权重类型匹配，服务不会下载 INT4 权重或转换 INT8 权重。Tela v0.5.24 官方[版本化 CLI 文档](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md)包含 `--vram-budget`、`--ram-budget`、`--spill-dir` 和 H3 INT4 量化说明。
 
@@ -158,7 +158,7 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 
 安装成功表示基础服务与诊断流程已准备就绪。新生成的模型配置和 Tela 推理默认禁用，等待实机验收。
 
-1. 准备受支持的 NVIDIA 驱动。安装器依次检查 `--tela-bin`、已配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela` 和受项目管理的 `tools/tela`。可执行文件必须真实存在，并通过版本、主帮助和 `render --help` 检查。没有兼容版本时，`--gpu` 会安装带版本标签的[官方 Tela v0.5.24](https://github.com/sfumato-ai/tela/releases/tag/v0.5.24)；CUDA 构建由上游安装器选择。已有不兼容二进制不会被替换，可用 `--install-tela` 安装独立版本，或用 `--skip-tela` 只安装基础服务。
+1. 准备受支持的 NVIDIA 驱动。安装器依次检查 `--tela-bin`、已配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela` 和受项目管理的目录。可执行文件必须真实存在，并通过版本、主帮助和 `render --help` 检查。没有兼容版本时，`--gpu` 会获取[官方 main 分支安装器](https://raw.githubusercontent.com/sfumato-ai/tela/main/install.sh)，并由上游脚本下载 latest 发布包。安装后的 CLI 会与当前 v0.5.24 适配目标比对。已有不兼容二进制不会被替换，可用 `--install-tela` 安装独立版本，或用 `--skip-tela` 只安装基础服务。
 2. 根据实际安装的权重编辑生成的 `models.yaml`。按 [Phase 2 Linux 实机验收指南](docs/phase2-acceptance.md)核验目标 GPU、CLI 二进制、权重及请求组合。
 3. 将通过复核的验收记录填入对应模型配置，再启用这些配置和 Tela 引擎。重启服务并检查需要认证的 `/v1/capabilities`。
 

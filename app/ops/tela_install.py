@@ -1,4 +1,4 @@
-"""Select, validate, and install the pinned Tela CLI without touching model data."""
+"""Select, validate, and install Tela without touching model data."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from app.engines.tela.command_builder import find_executable
 from app.ops import OpsError
 from app.ops.install import DEFAULT_TELA_VERSION
 
-COMPATIBLE_VERSION = DEFAULT_TELA_VERSION
+COMPATIBLE_VERSION = "0.5.24"
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,8 @@ def _candidates(config: Settings, args: Any) -> list[tuple[str, str | Path]]:
         ("$HOME/.local/bin/tela", Path.home() / ".local/bin/tela"),
         ("/usr/local/bin/tela", Path("/usr/local/bin/tela")),
         ("managed tools/tela", Path.cwd() / "tools/tela/bin/tela"),
-        ("managed versioned tools directory", Path.cwd() / "tools" / f"tela-v{args.tela_version or DEFAULT_TELA_VERSION}" / "bin/tela"),
+        ("managed versioned tools directory", Path.cwd() / "tools" / f"tela-v{args.tela_version}" / "bin/tela")
+        if args.tela_version else ("managed main installer directory", Path.cwd() / "tools/tela-main/bin/tela"),
     ))
     return [(source, value) for source, value in candidates if value]
 
@@ -164,16 +165,16 @@ def nvidia_preflight(version: str) -> tuple[str, str, str]:
     driver = driver_match.group(1)
     cuda = tuple(int(part) for part in cuda_match.group(1).split("."))
     major_minor = (cuda[0], cuda[1] if len(cuda) > 1 else 0)
-    if version == DEFAULT_TELA_VERSION:
-        # v0.5.24 publishes cu128 and cu134 assets. Its official installer selects
-        # cu134 for CUDA 13+ and cu128 for CUDA 12.8+, based on nvidia-smi output.
+    if version in {DEFAULT_TELA_VERSION, COMPATIBLE_VERSION}:
+        # The upstream main installer selects cu134 for CUDA 13+ and cu128 for
+        # CUDA 12.8+, based on nvidia-smi output.
         driver_parts = tuple(int(part) for part in driver.split("."))
         minimum_driver = 580 if major_minor >= (13, 0) else 570
         if major_minor < (12, 8) or driver_parts[0] < minimum_driver:
             minimum_cuda = "13.0 / R580" if minimum_driver == 580 else "12.8 / R570"
             raise OpsError(
-                f"NVIDIA driver {driver} (CUDA {cuda_match.group(1)}) is below Tela v{version}'s "
-                f"official build minimum (CUDA {minimum_cuda}). Update the driver or use --skip-tela."
+                f"NVIDIA driver {driver} (CUDA {cuda_match.group(1)}) is below the official Tela installer "
+                f"minimum (CUDA {minimum_cuda}). Update the driver or use --skip-tela."
             )
     gpu = "Not Available"
     name = re.search(r"(?m)^\s*\|\s*\d+\s+([^|]+?)\s+\|", result.stdout)
@@ -183,7 +184,7 @@ def nvidia_preflight(version: str) -> tuple[str, str, str]:
 
 
 def _run_official_installer(version: str, prefix: Path, config: Settings) -> tuple[Path, dict[str, Any]]:
-    from app.ops.tela_release import prepare_release
+    from app.ops.tela_release import prepare_installer
 
     prefix.parent.mkdir(parents=True, exist_ok=True)
     if prefix.is_symlink() or (prefix.exists() and (not prefix.is_dir() or any(prefix.iterdir()))):
@@ -195,7 +196,7 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
             work = Path(raw_work)
             metadata = work / "release"
             metadata.mkdir(mode=0o700)
-            installer = prepare_release(version, metadata)
+            installer = prepare_installer(metadata)
             stage_prefix = work / "prefix"
             wrapper_bin = work / "bin"
             wrapper_bin.mkdir(mode=0o700)
@@ -216,9 +217,10 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
                 "PATH": os.pathsep.join((str(wrapper_bin), "/usr/bin", "/bin")),
                 "HOME": str(temporary_home), "XDG_CONFIG_HOME": str(work / "config"),
                 "XDG_CACHE_HOME": str(work / "cache"), "TMPDIR": str(work),
-                "TELA_VERSION": f"v{version}", "TELA_INSTALL_DIR": str(stage_prefix),
+                "TELA_VERSION": "latest" if version == DEFAULT_TELA_VERSION else f"v{version}",
+                "TELA_INSTALL_DIR": str(stage_prefix),
                 "TELA_OFFLINE": "1", "COMFYUI_MODELS": "off", "TELA_MODELS": str(work / "empty-models"),
-                "DRAMAFORGE_TELA_STAGE": str(metadata), "DRAMAFORGE_TELA_PYTHON": sys.executable,
+                "DRAMAFORGE_TELA_STAGE": str(work), "DRAMAFORGE_TELA_PYTHON": sys.executable,
                 "PYTHONPATH": str(Path.cwd()), "LC_ALL": "C",
             })
             (work / "empty-models").mkdir(mode=0o700)
@@ -228,23 +230,23 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
                     capture_output=True, text=True, timeout=1800, check=False,
                 )
             except (OSError, subprocess.SubprocessError):
-                raise OpsError(f"Official Tela v{version} installer could not run. No managed binary was published.") from None
+                raise OpsError("Official Tela main branch installer could not run. No managed binary was published.") from None
             if completed.returncode:
                 detail = (completed.stderr or completed.stdout).strip().splitlines()[-1:]
                 suffix = f" Details: {detail[0][:240]}" if detail else ""
                 raise OpsError(
-                    f"Official Tela v{version} installer failed with exit code {completed.returncode}.{suffix} "
+                    f"Official Tela main branch installer failed with exit code {completed.returncode}.{suffix} "
                     "Use --skip-tela to install only the base service."
                 )
             executable = stage_prefix / "bin/tela"
             if not executable.is_file() or not os.access(executable, os.X_OK):
-                raise OpsError(f"Official Tela v{version} installer exited successfully but did not create bin/tela.")
+                raise OpsError("Official Tela main branch installer exited successfully but did not create bin/tela.")
             checked = _check_candidate(config, executable)
             if checked is None:
                 raise OpsError(f"New Tela at {executable} failed version, top-level help, or render-help checks.")
             _, report = checked
             actual = str(report["version"])
-            if actual != version:
+            if version != DEFAULT_TELA_VERSION and actual != version:
                 raise OpsError(f"Official Tela installer requested v{version} but installed v{actual}.")
             if prefix.exists():
                 prefix.rmdir()
@@ -253,7 +255,7 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
     except (OSError, ValueError) as exc:
         if isinstance(exc, OpsError):
             raise
-        raise OpsError(f"Tela v{version} staging failed ({type(exc).__name__}).") from None
+        raise OpsError(f"Tela {version} staging failed ({type(exc).__name__}).") from None
 
 
 def select(config: Settings, args: Any, *, read_only: bool = False) -> TelaSelection:
@@ -292,15 +294,16 @@ def select(config: Settings, args: Any, *, read_only: bool = False) -> TelaSelec
     driver, cuda, gpu = nvidia_preflight(version)
     prefix = _managed_prefix(args, version)
     if args.tela_install_dir is None and prefix.exists() and any(prefix.iterdir()):
-        prefix = Path.cwd() / "tools" / f"tela-v{version}"
-    stage("Downloading and verifying the tagged official Tela installer and release metadata")
+        name = "tela-main" if version == DEFAULT_TELA_VERSION else f"tela-v{version}"
+        prefix = Path.cwd() / "tools" / name
+    stage("Downloading official Tela main branch installer and latest CLI")
     try:
         executable, report = _run_official_installer(version, prefix, config)
     except OpsError as exc:
         raise OpsError(f"Tela Installation Failed: {exc} Use --skip-tela for base service setup.") from None
     actual = str(report["version"])
     return TelaSelection(
-        "Installed", executable, actual, _compatibility(report), "official tagged installer",
+        "Installed", executable, actual, _compatibility(report), "official main branch installer",
         f"NVIDIA driver {driver}; reported CUDA {cuda}; GPU {gpu}", driver, gpu,
     )
 
