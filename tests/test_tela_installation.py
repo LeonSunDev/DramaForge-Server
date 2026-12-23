@@ -244,7 +244,7 @@ def test_main_installer_wrapper_isolated_and_publishes_only_after_validation(
         script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         return script
 
-    def run(command, *, cwd, env, **kwargs):
+    def run(command, *, cwd, env, timeout):
         assert command[0] == "/bin/sh"
         assert env["TELA_VERSION"] == expected_setting
         assert env["TELA_INSTALL_DIR"] != str(prefix)
@@ -252,11 +252,12 @@ def test_main_installer_wrapper_isolated_and_publishes_only_after_validation(
         assert Path(env["DRAMAFORGE_TELA_STAGE"]) == cwd
         assert Path(env["TELA_MODELS"]).is_dir()
         assert env["HOME"] == str(cwd / "home")
+        assert timeout == 1800
         fake_tela(Path(env["TELA_INSTALL_DIR"]) / "bin" / "tela")
         return subprocess.CompletedProcess(command, 0, "installed", "")
 
     monkeypatch.setattr(tela_release, "prepare_installer", prepare)
-    monkeypatch.setattr(tela_install.subprocess, "run", run)
+    monkeypatch.setattr(tela_install, "_run_with_progress", run)
 
     executable, report = tela_install._run_official_installer(requested, prefix, config())
 
@@ -276,14 +277,43 @@ def test_official_installer_failure_does_not_publish_partial_directory(tmp_path:
 
     monkeypatch.setattr(tela_release, "prepare_installer", prepare)
     monkeypatch.setattr(
-        tela_install.subprocess, "run",
-        lambda command, **kwargs: subprocess.CompletedProcess(command, 42, "", "simulated failure"),
+        tela_install, "_run_with_progress",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 42, "simulated failure", ""),
     )
 
     with pytest.raises(OpsError, match="exit code 42"):
         tela_install._run_official_installer("latest", prefix, config())
 
     assert not prefix.exists()
+
+
+def test_running_installer_streams_partial_output_and_heartbeat(monkeypatch, capsys, tmp_path: Path) -> None:
+    class FakeProcess:
+        returncode = None
+
+        def __init__(self, command, **kwargs) -> None:
+            self.command = command
+            self.calls = 0
+
+        def communicate(self, timeout):
+            self.calls += 1
+            if self.calls <= 2:
+                raise subprocess.TimeoutExpired(self.command, timeout, output=b"Downloading Tela archive\n")
+            self.returncode = 0
+            return b"Downloading Tela archive\nDownload complete\n", None
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+    monkeypatch.setattr(tela_install.subprocess, "Popen", FakeProcess)
+
+    result = tela_install._run_with_progress(["/bin/sh", "installer.sh"], cwd=tmp_path, env={}, timeout=1800)
+
+    assert result.returncode == 0
+    assert result.stdout == "Downloading Tela archive\nDownload complete\n"
+    output = capsys.readouterr().out
+    assert "Downloading Tela archive" in output and "Download complete" in output
+    assert "still working" in output
 
 
 def test_nonempty_existing_install_directory_is_never_overwritten(tmp_path: Path) -> None:

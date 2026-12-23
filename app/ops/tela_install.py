@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,44 @@ def _check_candidate(config: Settings, candidate: str | Path) -> tuple[Path, dic
 
 def _compatibility(report: dict[str, Any]) -> str:
     return "Compatible" if report.get("version") == COMPATIBLE_VERSION else "Incompatible"
+
+
+def _emit_bytes(data: bytes, already_emitted: int) -> int:
+    if len(data) > already_emitted:
+        sys.stdout.write(data[already_emitted:].decode("utf-8", errors="replace"))
+        sys.stdout.flush()
+    return len(data)
+
+
+def _run_with_progress(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
+    try:
+        process = subprocess.Popen(
+            command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+    except OSError as exc:
+        raise OpsError(f"Official Tela main branch installer could not start ({type(exc).__name__}).") from None
+
+    started = time.monotonic()
+    emitted = 0
+    while True:
+        elapsed = time.monotonic() - started
+        remaining = timeout - elapsed
+        if remaining <= 0:
+            process.kill()
+            output, _ = process.communicate()
+            _emit_bytes(output or b"", emitted)
+            raise OpsError(f"Official Tela main branch installer timed out after {int(timeout)} seconds.")
+        try:
+            output, _ = process.communicate(timeout=min(15, remaining))
+        except subprocess.TimeoutExpired as exc:
+            current = _emit_bytes(exc.output or b"", emitted)
+            if current == emitted:
+                print("INFO Tela installer is still working; waiting for the download or install step to finish.", flush=True)
+            emitted = current
+            continue
+        output = output or b""
+        _emit_bytes(output, emitted)
+        return subprocess.CompletedProcess(command, process.returncode, output.decode("utf-8", errors="replace"), "")
 
 
 def _candidates(config: Settings, args: Any) -> list[tuple[str, str | Path]]:
@@ -196,6 +235,7 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
             work = Path(raw_work)
             metadata = work / "release"
             metadata.mkdir(mode=0o700)
+            stage("Fetching official Tela main branch installer")
             installer = prepare_installer(metadata)
             stage_prefix = work / "prefix"
             wrapper_bin = work / "bin"
@@ -224,13 +264,10 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
                 "PYTHONPATH": str(Path.cwd()), "LC_ALL": "C",
             })
             (work / "empty-models").mkdir(mode=0o700)
-            try:
-                completed = subprocess.run(
-                    ["/bin/sh", str(installer)], cwd=work, env=environment,
-                    capture_output=True, text=True, timeout=1800, check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                raise OpsError("Official Tela main branch installer could not run. No managed binary was published.") from None
+            stage("Running Tela installer; download progress will appear below")
+            completed = _run_with_progress(
+                ["/bin/sh", str(installer)], cwd=work, env=environment, timeout=1800,
+            )
             if completed.returncode:
                 detail = (completed.stderr or completed.stdout).strip().splitlines()[-1:]
                 suffix = f" Details: {detail[0][:240]}" if detail else ""

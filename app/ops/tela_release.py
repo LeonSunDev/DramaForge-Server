@@ -24,7 +24,7 @@ MAX_ARCHIVE_BYTES = 16 * 1024**3
 
 
 def open_upstream(url: str) -> Any:
-    return urlopen(Request(url, headers={"User-Agent": "DramaForge-Server/Tela-installer"}), timeout=30)
+    return urlopen(Request(url, headers={"User-Agent": "DramaForge-Server/Tela-installer"}), timeout=15)
 
 
 def read_upstream(url: str, subject: str, limit: int) -> bytes:
@@ -35,11 +35,13 @@ def read_upstream(url: str, subject: str, limit: int) -> bytes:
             break
         except HTTPError as exc:
             if exc.code >= 500 and attempt < 3:
+                print(f"WARN Tela {subject} returned HTTP {exc.code}; retrying ({attempt + 2}/4).", flush=True)
                 time.sleep(2 * (attempt + 1))
                 continue
             raise OpsError(f"Official Tela {subject} unavailable (HTTP {exc.code}).") from None
         except (OSError, HTTPException):
             if attempt < 3:
+                print(f"WARN Tela {subject} request failed; retrying ({attempt + 2}/4).", flush=True)
                 time.sleep(2 * (attempt + 1))
                 continue
             raise OpsError(f"Network download failed for official Tela {subject} after 4 attempts.") from None
@@ -70,26 +72,46 @@ def download_selected(args: list[str], directory: Path) -> None:
     if not path.is_absolute() or not path.resolve().is_relative_to(directory.resolve()):
         raise OpsError("Official installer requested an archive path outside its temporary directory.")
     url = urls[0]
+    print(f"Downloading Tela CLI archive {url.rsplit('/', 1)[-1]}...", flush=True)
     size = 0
     for attempt in range(4):
         size = 0
         try:
             with open_upstream(url) as response, path.open("xb") as stream:
+                try:
+                    total = int(response.headers.get("Content-Length", ""))
+                except (AttributeError, TypeError, ValueError):
+                    total = 0
+                next_report = 32 * 1024**2
                 while block := response.read(1024 * 1024):
                     size += len(block)
                     if size > MAX_ARCHIVE_BYTES:
                         raise OpsError("Tela archive exceeded the 16 GiB download limit.")
                     stream.write(block)
+                    if size >= next_report:
+                        downloaded_mib = size / 1024**2
+                        if total > 0:
+                            percent = min(100, round(size * 100 / total))
+                            total_mib = total / 1024**2
+                            print(
+                                f"Tela CLI download: {downloaded_mib:.0f} / {total_mib:.0f} MiB ({percent}%)",
+                                flush=True,
+                            )
+                        else:
+                            print(f"Tela CLI download: {downloaded_mib:.0f} MiB received", flush=True)
+                        next_report = size + 32 * 1024**2
             break
         except HTTPError as exc:
             path.unlink(missing_ok=True)
             if exc.code >= 500 and attempt < 3:
+                print(f"WARN Tela CLI download returned HTTP {exc.code}; retrying ({attempt + 2}/4).", flush=True)
                 time.sleep(2 * (attempt + 1))
                 continue
             raise OpsError(f"Official Tela CLI archive could not be downloaded (HTTP {exc.code}).") from None
         except (OSError, HTTPException):
             path.unlink(missing_ok=True)
             if attempt < 3:
+                print(f"WARN Tela CLI download interrupted; retrying ({attempt + 2}/4).", flush=True)
                 time.sleep(2 * (attempt + 1))
                 continue
             raise OpsError("Network download or temporary storage failed for the Tela CLI archive after 4 attempts.") from None
