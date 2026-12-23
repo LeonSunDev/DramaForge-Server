@@ -64,27 +64,17 @@ def load_model_profiles(path: Path | None) -> dict[str, ModelProfile]:
 
 
 def model_dependencies(config: TelaSettings, model: ModelProfile) -> dict[str, Path | None]:
-    root = config.model_root
-    def rooted(path: str) -> Path:
-        candidate = Path(path)
-        return candidate if candidate.is_absolute() else root / candidate
-
     paths: dict[str, str | None] = {"checkpoint": model.checkpoint, "text_encoder": model.text_encoder}
     if isinstance(model, H3VideoModel):
-        paths["video_vae"] = model.video_vae if rooted(model.video_vae) == root / "vae" / VIDEO_VAE else None
-        paths["audio_vae"] = model.audio_vae if rooted(model.audio_vae) == root / "vae" / AUDIO_VAE else None
+        paths["video_vae"] = model.video_vae if Path(model.video_vae).name == VIDEO_VAE else None
+        paths["audio_vae"] = model.audio_vae if Path(model.audio_vae).name == AUDIO_VAE else None
         if model.lora is not None:
             paths["lora"] = model.lora
         for lora in model.additional_loras:
             paths[f"additional_lora_{lora.id}"] = lora.path
     else:
-        candidates = (root / "vae" / name for name in H3_IMAGE_VAES)
-        selected = next((path for path in candidates if path.exists() or path.is_symlink()), None)
-        paths["image_vae"] = (
-            model.settings.image_vae_path
-            if selected is not None and rooted(model.settings.image_vae_path or "") == selected
-            else None
-        )
+        image_vae = model.settings.image_vae_path
+        paths["image_vae"] = image_vae if image_vae and Path(image_vae).name in H3_IMAGE_VAES else None
 
     checked = dict.fromkeys(paths)
     for label, value in paths.items():

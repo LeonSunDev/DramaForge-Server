@@ -10,8 +10,8 @@ models:
     engine: tela-cli
     family: h3-image
     enabled: false
-    checkpoint: diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors
-    text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+    checkpoint: ModelScope/Comfy-Org/MiniMax-H3-Image/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors
+    text_encoder: ModelScope/Comfy-Org/MiniMax-H3-Image/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
     resources:
       requires_gpu: true
       exclusive_gpu: true
@@ -23,7 +23,7 @@ models:
       spill_dir: null
       lora: none
       image_vae: auto
-      image_vae_path: vae/minimax_h3_image_vae_fp16.safetensors
+      image_vae_path: ModelScope/Comfy-Org/MiniMax-H3-Image/vae/minimax_h3_image_vae_fp16.safetensors
     defaults: {width: 1024, height: 1024, steps: 25, cfg: 1.0, sampler: euler}
     # Deployment limits. Adapt these to the envelope tested on the target GPU.
     limits:
@@ -44,10 +44,10 @@ models:
     engine: tela-cli
     family: h3-fl2va
     enabled: false
-    checkpoint: diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
-    text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
-    video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
-    audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
+    checkpoint: ModelScope/Comfy-Org/MiniMax-H3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+    text_encoder: ModelScope/Comfy-Org/MiniMax-H3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+    video_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_video_vae_int8_convrot.safetensors
+    audio_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_audio_vae_fp32.safetensors
     lora: null
     preset: base
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
@@ -66,11 +66,11 @@ models:
     engine: tela-cli
     family: h3-fl2va
     enabled: false
-    checkpoint: diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
-    text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
-    video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
-    audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
-    lora: loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors
+    checkpoint: ModelScope/Comfy-Org/MiniMax-H3/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+    text_encoder: ModelScope/Comfy-Org/MiniMax-H3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+    video_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_video_vae_int8_convrot.safetensors
+    audio_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_audio_vae_fp32.safetensors
+    lora: ModelScope/lightx2v/Minimax-h3-Turbo/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors
     preset: lightx2v-8
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
     vram_budget: auto
@@ -88,10 +88,10 @@ models:
     engine: tela-cli
     family: h3-ref2va
     enabled: false
-    checkpoint: diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
-    text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
-    video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
-    audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
+    checkpoint: ModelScope/Comfy-Org/MiniMax-H3/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
+    text_encoder: ModelScope/Comfy-Org/MiniMax-H3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+    video_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_video_vae_int8_convrot.safetensors
+    audio_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_audio_vae_fp32.safetensors
     lora: null
     preset: base
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
@@ -110,11 +110,11 @@ models:
     engine: tela-cli
     family: h3-ref2va
     enabled: false
-    checkpoint: diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
-    text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
-    video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
-    audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
-    lora: loras/pika_h3_flex_ref2va_v1_bf16.safetensors
+    checkpoint: ModelScope/Comfy-Org/MiniMax-H3/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
+    text_encoder: ModelScope/Comfy-Org/MiniMax-H3/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+    video_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_video_vae_int8_convrot.safetensors
+    audio_vae: ModelScope/Comfy-Org/MiniMax-H3/vae/minimax_h3_audio_vae_fp32.safetensors
+    lora: HuggingFace/Comfy-Org/MiniMax-H3/loras/pika_h3_flex_ref2va_v1_bf16.safetensors
     preset: pika-6
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
     vram_budget: auto
