@@ -51,7 +51,7 @@ class TelaSettings(BaseModel):
     mode: Literal["cli"] = "cli"
     executable: str = "tela"
     working_directory: Path | None = None
-    model_root: Path = Path("/model")
+    model_root: Path = Path(__file__).resolve().parents[2] / "model"
     model_allowed_roots: tuple[Path, ...] = ()
     models_file: Path | None = None
     execution_timeout_seconds: float = Field(default=1800, ge=0.05, le=86400)
@@ -82,6 +82,17 @@ class TelaSettings(BaseModel):
         if value is not None and (not value.is_absolute() or "\x00" in str(value)):
             raise ValueError("Tela directories must use absolute server paths")
         return value
+
+    @field_validator("model_root", mode="before")
+    @classmethod
+    def project_relative_model_root(cls, value: Any) -> Path:
+        path = Path(value)
+        if path.is_absolute():
+            return path
+        if not path.parts or ".." in path.parts or "\x00" in str(path):
+            raise ValueError("Relative model_root must stay inside the project")
+        project_root = Path(__file__).resolve().parents[2]
+        return project_root / path
 
 
 class Settings(BaseSettings):

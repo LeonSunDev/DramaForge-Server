@@ -224,8 +224,12 @@ class H3VideoModel(Schema):
     def profile(self) -> H3VideoModel:
         files = (self.checkpoint, self.text_encoder, self.video_vae, self.audio_vae, self.lora,
                  *(lora.path for lora in self.additional_loras))
-        if any(not Path(p).is_absolute() or "\x00" in p or ":" in p for p in files if p is not None):
-            raise ValueError("Video weights require absolute local paths without Tela delimiters")
+        if any(
+            "\x00" in p or "\n" in p or ":" in p
+            or (not Path(p).is_absolute() and (not Path(p).parts or ".." in Path(p).parts))
+            for p in files if p is not None
+        ):
+            raise ValueError("Video weights require safe local paths under the model root")
         additional_lora_ids = [lora.id for lora in self.additional_loras]
         additional_lora_paths = [lora.path for lora in self.additional_loras]
         if len(set(additional_lora_ids)) != len(additional_lora_ids) or len(set(additional_lora_paths)) != len(additional_lora_paths):

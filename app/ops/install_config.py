@@ -49,26 +49,10 @@ def example_yaml(name: str) -> dict[str, Any]:
     return result
 
 
-def models_example(root: Path) -> str:
+def models_example() -> str:
     source = Path("configs/models.example.yaml")
     template = source.read_text(encoding="utf-8")
-    if root == Path("/model"):
-        return template
-    values = example_yaml(source.name)
-
-    def rebase(fields: dict[str, Any], names: tuple[str, ...]) -> None:
-        for name in names:
-            value = fields.get(name)
-            if isinstance(value, str) and Path(value).is_relative_to("/model"):
-                fields[name] = str(root / Path(value).relative_to("/model"))
-
-    for model in values["models"]:
-        rebase(model, ("checkpoint", "text_encoder", "video_vae", "audio_vae", "lora"))
-        for lora in model.get("additional_loras", []):
-            rebase(lora, ("path",))
-        if "settings" in model:
-            rebase(model["settings"], ("image_vae_path",))
-    return str(yaml.safe_dump(values, sort_keys=False))
+    return template
 
 
 def sqlite_url(root: Path) -> str:
@@ -181,7 +165,7 @@ def initialize(args: argparse.Namespace) -> tuple[Settings, bool]:
 
         planned_models = config.tela.models_file
         if not os.path.lexists(MODELS):
-            draft = stage(MODELS, models_example(config.tela.model_root.resolve()))
+            draft = stage(MODELS, models_example())
             if planned_models is not None and planned_models.resolve() == MODELS.resolve():
                 planned_models = draft
         load_model_profiles(planned_models)

@@ -19,7 +19,7 @@ bash scripts/install.sh --gpu --start
 ```bash
 bash scripts/install.sh --gpu \
   --storage-root /data/dramaforge \
-  --model-root /model \
+  --model-root model \
   --port 8766 \
   --start
 ```

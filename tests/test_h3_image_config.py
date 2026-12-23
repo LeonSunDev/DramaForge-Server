@@ -40,7 +40,7 @@ def test_h3_catalog_config_and_environment_override(tmp_path, monkeypatch) -> No
     {"checkpoint": "../outside.safetensors"},
     {"checkpoint": "https://example.org/model.safetensors"},
     {"settings": {"quant": {"dit": "int4"}}},
-    {"settings": {"image_vae_path": "relative-vae"}},
+    {"settings": {"image_vae_path": "../relative-vae"}},
     {"settings": {"image_vae": "another-file.safetensors"}},
     {"defaults": {"width": 1023}},
     {"limits": {"max_references": -1}},

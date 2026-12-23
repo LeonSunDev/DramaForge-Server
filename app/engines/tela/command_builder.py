@@ -112,6 +112,10 @@ def model_file(config: TelaSettings, path: Path) -> Path:
     """Resolve trusted model links within operator-configured directories."""
     roots = (config.model_root, *config.model_allowed_roots)
     try:
+        if not path.is_absolute():
+            if not path.parts or ".." in path.parts:
+                raise ValueError
+            path = config.model_root / path
         if not path.is_absolute() or ".." in path.parts or not any(root in path.parents for root in roots):
             raise ValueError
         resolved = path.resolve(strict=True)
@@ -154,13 +158,11 @@ class CommandBuilder:
         if not operation.input_count[0] <= len(context.input_paths) <= operation.input_count[1]:
             raise EngineExecutionError("INVALID_PARAMETERS", "Invalid number of Tela input assets")
         executable = find_executable(self.config.executable)
-        checkpoint = self.models.get(context.model_id)
-        if checkpoint is None:
+        checkpoint_value = self.models.get(context.model_id)
+        if checkpoint_value is None:
             raise EngineExecutionError("TELA_MODEL_NOT_FOUND", "The model ID has no server checkpoint")
         try:
-            if not checkpoint.is_file():
-                raise ValueError
-            checkpoint = model_file(self.config, checkpoint)
+            checkpoint = model_file(self.config, checkpoint_value)
         except (ValueError, EngineExecutionError) as exc:
             raise EngineExecutionError("TELA_MODEL_NOT_FOUND", "No controlled checkpoint is available for the model") from exc
         work = context.working_directory

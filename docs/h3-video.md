@@ -45,11 +45,11 @@ CLI 使用独立 argv，由子进程读取 attempt 内的提示词文件。输�
 additional_loras:
   - id: cinematic
     name: Cinematic
-    path: /model/loras/cinematic.safetensors
+    path: loras/cinematic.safetensors
     strength: 0.8
   - id: soft-light
     name: Soft Light
-    path: /model/loras/soft_light.safetensors
+    path: loras/soft_light.safetensors
     strength: 1.0
 ```
 

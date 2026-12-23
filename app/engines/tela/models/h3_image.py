@@ -222,8 +222,12 @@ class H3ImageModel(Schema):
     @model_validator(mode="after")
     def model_constraints(self) -> H3ImageModel:
         for value in (self.checkpoint, self.text_encoder, self.settings.image_vae_path):
-            if value is not None and (not Path(value).is_absolute() or "\x00" in value):
-                raise ValueError("Model weights must use absolute local paths")
+            if value is not None:
+                path = Path(value)
+                if "\x00" in value or "\n" in value or ":" in value or (
+                    not path.is_absolute() and (not path.parts or ".." in path.parts)
+                ):
+                    raise ValueError("Model weights must use safe local paths under the model root")
         if self.verification is not None:
             tasks = self.verification.tasks
             if len(set(tasks)) != len(tasks) or any(TASK_TYPES.index(task) > self.limits.max_references for task in tasks):

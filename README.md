@@ -123,7 +123,7 @@ For a fresh installation on a data volume that you already mounted and made writ
 ```bash
 bash scripts/install.sh --gpu \
   --storage-root /data/dramaforge \
-  --model-root /model \
+  --model-root model \
   --port 8766 \
   --start
 ```

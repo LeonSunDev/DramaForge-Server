@@ -14,7 +14,7 @@ tela:
   mode: cli
   executable: tela
   working_directory: null
-  model_root: /model
+  model_root: model # Relative to the project root.
   model_allowed_roots: [] # Optional additional read-only directories for model links.
   models_file: null # The installer points a new configuration to ./models.yaml.
   execution_timeout_seconds: 1800
