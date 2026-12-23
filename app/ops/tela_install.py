@@ -1,0 +1,309 @@
+"""Select, validate, and install the pinned Tela CLI without touching model data."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from app.config.settings import Settings
+from app.engines.base import EngineExecutionError
+from app.engines.tela.capabilities import probe_cli
+from app.engines.tela.command_builder import find_executable
+from app.ops import OpsError
+from app.ops.install import DEFAULT_TELA_VERSION
+
+COMPATIBLE_VERSION = DEFAULT_TELA_VERSION
+
+
+@dataclass(frozen=True)
+class TelaSelection:
+    installation: str
+    executable: Path | None
+    version: str | None
+    compatibility: str
+    source: str
+    reason: str | None = None
+    driver: str | None = None
+    gpu: str | None = None
+
+
+def _version(value: Any) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r"\d+\.\d+\.\d+", value) else None
+
+
+def _managed_prefix(args: Any, version: str) -> Path:
+    if args.tela_install_dir is not None:
+        prefix = Path(args.tela_install_dir)
+    else:
+        prefix = Path("tools/tela" if version == DEFAULT_TELA_VERSION else f"tools/tela-v{version}")
+    return (Path.cwd() / prefix).absolute() if not prefix.is_absolute() else prefix.absolute()
+
+
+def _probe(config: Settings, executable: Path) -> dict[str, Any]:
+    selected = config.tela.model_copy(update={"executable": str(executable)})
+    return asyncio.run(probe_cli(selected, secrets=(config.api_key, str(Path.home()))))
+
+
+def _check_candidate(config: Settings, candidate: str | Path) -> tuple[Path, dict[str, Any]] | None:
+    try:
+        requested = Path(candidate)
+        if not requested.is_absolute() and ("/" in str(candidate) or "\\" in str(candidate)):
+            requested = Path.cwd() / requested
+        executable = find_executable(str(requested))
+    except EngineExecutionError:
+        return None
+    try:
+        report = _probe(config, executable)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if _version(report.get("version")) is None:
+        return None
+    help_ok = bool((report.get("probes", {}).get("help") or {}).get("ok"))
+    render_ok = bool((report.get("probes", {}).get("render_help") or {}).get("ok"))
+    if not help_ok or not render_ok:
+        return None
+    return executable, report
+
+
+def _compatibility(report: dict[str, Any]) -> str:
+    return "Compatible" if report.get("version") == COMPATIBLE_VERSION else "Incompatible"
+
+
+def _candidates(config: Settings, args: Any) -> list[tuple[str, str | Path]]:
+    candidates: list[tuple[str, str | Path]] = []
+    if args.tela_bin is not None:
+        candidates.append(("--tela-bin", args.tela_bin))
+    candidates.extend((
+        ("DF_TELA__EXECUTABLE", config.tela.executable),
+        ("PATH", shutil.which("tela") or ""),
+        ("$HOME/.local/bin/tela", Path.home() / ".local/bin/tela"),
+        ("/usr/local/bin/tela", Path("/usr/local/bin/tela")),
+        ("managed tools/tela", Path.cwd() / "tools/tela/bin/tela"),
+        ("managed versioned tools directory", Path.cwd() / "tools" / f"tela-v{args.tela_version or DEFAULT_TELA_VERSION}" / "bin/tela"),
+    ))
+    return [(source, value) for source, value in candidates if value]
+
+
+def find_installed(config: Settings, args: Any) -> TelaSelection | None:
+    if config.tela.enabled:
+        active = _check_candidate(config, config.tela.executable)
+        if active is None:
+            raise OpsError(
+                "Tela is enabled but its configured executable failed file, version, or render-help checks. "
+                "The active configuration was preserved; repair it before installation."
+            )
+        active_executable, active_report = active
+        if args.tela_bin is not None:
+            explicit = _check_candidate(config, args.tela_bin)
+            if explicit is None or explicit[0] != active_executable:
+                raise OpsError(
+                    "Tela is enabled with existing model verification. The installer will not switch its "
+                    "executable; review the CLI and model records before changing it."
+                )
+        return TelaSelection(
+            "Reused", active_executable, str(active_report["version"]),
+            _compatibility(active_report), "enabled configuration",
+        )
+
+    seen: set[str] = set()
+    first_incompatible: TelaSelection | None = None
+    for source, candidate in _candidates(config, args):
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        checked = _check_candidate(config, candidate)
+        if checked is None:
+            if source == "--tela-bin":
+                raise OpsError(f"Explicit Tela path is missing, not executable, or failed version/help checks: {candidate}")
+            continue
+        executable, report = checked
+        version = str(report["version"])
+        compatibility = _compatibility(report)
+        selection = TelaSelection("Reused", executable, version, compatibility, source)
+        if source == "--tela-bin":
+            if compatibility != "Compatible":
+                raise OpsError(
+                    f"Explicit Tela is v{version}, incompatible with this server's v{COMPATIBLE_VERSION} adapter. "
+                    "Choose a compatible --tela-bin or request an isolated --install-tela installation."
+                )
+            return selection
+        if compatibility == "Compatible":
+            return selection
+        if first_incompatible is None:
+            first_incompatible = selection
+    return first_incompatible
+
+
+def nvidia_preflight(version: str) -> tuple[str, str, str]:
+    if platform.system() != "Linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
+        raise OpsError("Official Tela automatic GPU installation supports Linux x86_64 only.")
+    nvidia_smi = shutil.which("nvidia-smi")
+    if not nvidia_smi:
+        raise OpsError("nvidia-smi was not found. Install a supported NVIDIA driver or retry with --skip-tela.")
+    try:
+        result = subprocess.run(
+            [nvidia_smi], capture_output=True, text=True, timeout=10, check=True,
+            env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise OpsError("nvidia-smi failed. Repair the NVIDIA driver or retry with --skip-tela.") from None
+    driver_match = re.search(r"Driver Version:\s*([0-9.]+)", result.stdout)
+    cuda_match = re.search(r"CUDA (?:UMD )?Version:\s*([0-9]+(?:\.[0-9]+)?)", result.stdout)
+    if driver_match is None or cuda_match is None:
+        raise OpsError("nvidia-smi did not report driver and CUDA compatibility versions.")
+    driver = driver_match.group(1)
+    cuda = tuple(int(part) for part in cuda_match.group(1).split("."))
+    major_minor = (cuda[0], cuda[1] if len(cuda) > 1 else 0)
+    if version == DEFAULT_TELA_VERSION:
+        # v0.5.24 publishes cu128 and cu134 assets. Its official installer selects
+        # cu134 for CUDA 13+ and cu128 for CUDA 12.8+, based on nvidia-smi output.
+        driver_parts = tuple(int(part) for part in driver.split("."))
+        minimum_driver = 580 if major_minor >= (13, 0) else 570
+        if major_minor < (12, 8) or driver_parts[0] < minimum_driver:
+            minimum_cuda = "13.0 / R580" if minimum_driver == 580 else "12.8 / R570"
+            raise OpsError(
+                f"NVIDIA driver {driver} (CUDA {cuda_match.group(1)}) is below Tela v{version}'s "
+                f"official build minimum (CUDA {minimum_cuda}). Update the driver or use --skip-tela."
+            )
+    gpu = "Not Available"
+    name = re.search(r"(?m)^\s*\|\s*\d+\s+([^|]+?)\s+\|", result.stdout)
+    if name:
+        gpu = re.sub(r"\s+(?:On|Off)$", "", name.group(1)).strip()
+    return driver, cuda_match.group(1), gpu
+
+
+def _run_official_installer(version: str, prefix: Path, config: Settings) -> tuple[Path, dict[str, Any]]:
+    from app.ops.tela_release import prepare_release
+
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    if prefix.is_symlink() or (prefix.exists() and (not prefix.is_dir() or any(prefix.iterdir()))):
+        raise OpsError(
+            f"Tela install directory is not empty: {prefix}. Choose a new --tela-install-dir; existing files were preserved."
+        )
+    try:
+        with tempfile.TemporaryDirectory(prefix=".tela-install-", dir=prefix.parent) as raw_work:
+            work = Path(raw_work)
+            metadata = work / "release"
+            metadata.mkdir(mode=0o700)
+            installer = prepare_release(version, metadata)
+            stage_prefix = work / "prefix"
+            wrapper_bin = work / "bin"
+            wrapper_bin.mkdir(mode=0o700)
+            wrapper = wrapper_bin / "curl"
+            wrapper.write_text(
+                "#!/bin/sh\nexec \"$DRAMAFORGE_TELA_PYTHON\" -m app.ops.tela_release \"$@\"\n",
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o700)
+            temporary_home = work / "home"
+            temporary_home.mkdir(mode=0o700)
+            environment = {
+                key: value for key, value in os.environ.items()
+                if key in {"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY",
+                           "SSL_CERT_FILE", "SSL_CERT_DIR"}
+            }
+            environment.update({
+                "PATH": os.pathsep.join((str(wrapper_bin), "/usr/bin", "/bin")),
+                "HOME": str(temporary_home), "XDG_CONFIG_HOME": str(work / "config"),
+                "XDG_CACHE_HOME": str(work / "cache"), "TMPDIR": str(work),
+                "TELA_VERSION": f"v{version}", "TELA_INSTALL_DIR": str(stage_prefix),
+                "TELA_OFFLINE": "1", "COMFYUI_MODELS": "off", "TELA_MODELS": str(work / "empty-models"),
+                "DRAMAFORGE_TELA_STAGE": str(metadata), "DRAMAFORGE_TELA_PYTHON": sys.executable,
+                "PYTHONPATH": str(Path.cwd()), "LC_ALL": "C",
+            })
+            (work / "empty-models").mkdir(mode=0o700)
+            try:
+                completed = subprocess.run(
+                    ["/bin/sh", str(installer)], cwd=work, env=environment,
+                    capture_output=True, text=True, timeout=1800, check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                raise OpsError(f"Official Tela v{version} installer could not run. No managed binary was published.") from None
+            if completed.returncode:
+                detail = (completed.stderr or completed.stdout).strip().splitlines()[-1:]
+                suffix = f" Details: {detail[0][:240]}" if detail else ""
+                raise OpsError(
+                    f"Official Tela v{version} installer failed with exit code {completed.returncode}.{suffix} "
+                    "Use --skip-tela to install only the base service."
+                )
+            executable = stage_prefix / "bin/tela"
+            if not executable.is_file() or not os.access(executable, os.X_OK):
+                raise OpsError(f"Official Tela v{version} installer exited successfully but did not create bin/tela.")
+            checked = _check_candidate(config, executable)
+            if checked is None:
+                raise OpsError(f"New Tela at {executable} failed version, top-level help, or render-help checks.")
+            _, report = checked
+            actual = str(report["version"])
+            if actual != version:
+                raise OpsError(f"Official Tela installer requested v{version} but installed v{actual}.")
+            if prefix.exists():
+                prefix.rmdir()
+            stage_prefix.rename(prefix)
+            return prefix / "bin/tela", report
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, OpsError):
+            raise
+        raise OpsError(f"Tela v{version} staging failed ({type(exc).__name__}).") from None
+
+
+def select(config: Settings, args: Any, *, read_only: bool = False) -> TelaSelection:
+    version = args.tela_version or DEFAULT_TELA_VERSION
+    found = find_installed(config, args)
+    requested_version_matches = found is not None and found.version == version
+    if found is not None and found.compatibility == "Compatible" and (
+        args.tela_version is None or requested_version_matches
+    ):
+        return found
+    if read_only:
+        if found is not None:
+            return found
+        return TelaSelection("Skipped", None, None, "Unverified", "check-only", "Read-only check does not install Tela")
+
+    explicit_install = bool(args.install_tela or args.tela_version is not None)
+    should_install = bool(args.gpu or explicit_install) and not args.skip_tela
+    if not should_install:
+        if found is not None:
+            return found
+        reason = "Tela was explicitly skipped" if args.skip_tela else "No Tela CLI passed executable, version, and render-help checks"
+        return TelaSelection("Skipped", None, None, "Unverified", "none", reason)
+    if platform.system() == "Darwin":
+        if found is not None:
+            return found
+        if explicit_install:
+            raise OpsError("Official Tela GPU installation is Linux x86_64 only; macOS CPU Mock development is available.")
+        return TelaSelection("Skipped", None, None, "Unverified", "macOS", "GPU CLI installation is Linux-only; CPU Mock remains available")
+    if found is not None and not explicit_install:
+        raise OpsError(
+            f"Installed Tela v{found.version} at {found.executable} is incompatible; this server recommends "
+            f"v{COMPATIBLE_VERSION}. Existing binaries were left untouched. Use --install-tela for a separate "
+            "compatible installation, or --skip-tela for base service setup."
+        )
+
+    driver, cuda, gpu = nvidia_preflight(version)
+    prefix = _managed_prefix(args, version)
+    if args.tela_install_dir is None and prefix.exists() and any(prefix.iterdir()):
+        prefix = Path.cwd() / "tools" / f"tela-v{version}"
+    stage("Downloading and verifying the tagged official Tela installer and release metadata")
+    try:
+        executable, report = _run_official_installer(version, prefix, config)
+    except OpsError as exc:
+        raise OpsError(f"Tela Installation Failed: {exc} Use --skip-tela for base service setup.") from None
+    actual = str(report["version"])
+    return TelaSelection(
+        "Installed", executable, actual, _compatibility(report), "official tagged installer",
+        f"NVIDIA driver {driver}; reported CUDA {cuda}; GPU {gpu}", driver, gpu,
+    )
+
+
+def stage(message: str) -> None:
+    print(f"==> {message}", flush=True)

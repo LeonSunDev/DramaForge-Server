@@ -71,7 +71,7 @@ def read_report(storage: Path) -> tuple[Path, dict]:
 
 def test_initializes_configuration_and_migrates_without_gpu_or_tela(checkout) -> None:
     root, _ = checkout
-    result = install(checkout, "--gpu", "--dev", "--non-interactive")
+    result = install(checkout, "--gpu", "--dev", "--skip-tela", "--non-interactive")
     config = yaml.safe_load((root / "config.yaml").read_text())
     assert config["server"]["host"] == "127.0.0.1"
     assert config["server"]["port"] == 8766
@@ -97,6 +97,8 @@ def test_initializes_configuration_and_migrates_without_gpu_or_tela(checkout) ->
     assert "SUCCESS" in result.stdout and "API address (configured)" in result.stdout
     assert "Not Available" in result.stdout and "Not Verified" in result.stdout
     assert "http://127.0.0.1:8766/health" in result.stdout
+    assert "Tela Installation" in result.stdout and "Skipped" in result.stdout
+    assert "Pending Hardware Verification" in result.stdout
     assert str(report_path) in result.stdout and not (storage / "runtime/server.json").exists()
     assert ".[gpu,dev]" in (root / "dependency-args.txt").read_text()
 
@@ -151,6 +153,7 @@ def test_custom_data_models_and_tela_path(checkout, tmp_path: Path) -> None:
     assert config["tela"]["executable"] == str(fake_tela)
     assert config["tela"]["model_root"] == str(weights)
     assert config["tela"]["enabled"] is False
+    assert dotenv_values(root / ".env")["DF_TELA__EXECUTABLE"] == str(fake_tela)
     assert config["server"]["port"] == 9876
     assert all(model["checkpoint"].startswith(str(weights) + "/")
                for model in yaml.safe_load((root / "models.yaml").read_text())["models"])
@@ -158,6 +161,22 @@ def test_custom_data_models_and_tela_path(checkout, tmp_path: Path) -> None:
     assert report["version"] == "0.5.24" and report["resolved_executable_name"] == "tela"
     assert token not in path.read_text() + result.stdout + result.stderr + (root / ".env").read_text()
     assert "http://127.0.0.1:9876/docs" in result.stdout
+
+
+def test_check_is_read_only_and_does_not_create_a_report(checkout) -> None:
+    root, _ = checkout
+    install(checkout, "--skip-tela", "--non-interactive")
+    selected = [root / name for name in (".env", "config.yaml", "models.yaml", "data/database/dramaforge.db")]
+    before = {path: path.read_bytes() for path in selected}
+    diagnostics_before = sorted((root / "data/runtime/diagnostics").glob("install-*/tela-capabilities.json"))
+
+    result = install(checkout, "--check", "--gpu")
+
+    assert "Read-only environment diagnostics" in result.stdout
+    assert "Tela Installation" in result.stdout
+    assert {path: path.read_bytes() for path in selected} == before
+    assert sorted((root / "data/runtime/diagnostics").glob("install-*/tela-capabilities.json")) == diagnostics_before
+    assert not list(root.glob(".tela-install-*"))
 
 
 def test_precedence_and_existing_independent_database_are_preserved(checkout, tmp_path: Path) -> None:

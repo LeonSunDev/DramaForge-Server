@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sqlite3
 import sys
 import tempfile
@@ -58,6 +59,78 @@ def capacity(value: int | None) -> str:
     return "Not Available" if value is None else f"{value / 1024**3:.2f} GiB"
 
 
+def persist_tela_executable(config: Settings, executable: Path) -> Settings:
+    """Store a confirmed path in .env while retaining unrelated operator values."""
+    from dotenv.parser import parse_stream
+
+    from app.config.settings import load_settings
+    from app.engines.tela.command_builder import find_executable
+
+    path = str(executable.absolute())
+    if any(character in path for character in ("\n", "\r", "\x00")) or "${" in path:
+        raise OpsError("Tela executable path cannot be represented safely in .env.")
+    try:
+        configured = find_executable(config.tela.executable)
+    except EngineExecutionError:
+        configured = None
+    if config.tela.enabled:
+        if configured == executable:
+            return config
+        print("WARN Tela is enabled; preserving its existing executable and model verification configuration.")
+        return config
+    for name in ("DF_TELA__EXECUTABLE", "DF_TELA"):
+        if name in os.environ and name.upper() == "DF_TELA__EXECUTABLE":
+            try:
+                effective = find_executable(os.environ[name])
+            except EngineExecutionError:
+                effective = None
+            if effective != executable:
+                raise OpsError(
+                    f"Exported {name} overrides the selected Tela path. Unset it or point it to {path}, then retry."
+                )
+        elif name in os.environ and configured != executable:
+            raise OpsError(f"Exported {name} overrides the selected Tela path. Update or unset it, then retry.")
+
+    env_path = Path(".env")
+    if env_path.is_symlink() or (env_path.exists() and not env_path.is_file()):
+        raise OpsError(".env must remain a regular file to store the confirmed Tela executable path.")
+    current = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+    from io import StringIO
+
+    from dotenv import dotenv_values
+
+    bindings = list(parse_stream(StringIO(current)))
+    existing = dotenv_values(env_path).get("DF_TELA__EXECUTABLE") if env_path.exists() else None
+    if existing and existing == path:
+        return config
+    assignment = f"DF_TELA__EXECUTABLE='{path.replace(chr(92), chr(92) * 2).replace(chr(39), chr(92) + chr(39))}'\n"
+    matches = [binding for binding in bindings if (binding.key or "").upper() == "DF_TELA__EXECUTABLE"]
+    if matches:
+        content = "".join(
+            assignment if (binding.key or "").upper() == "DF_TELA__EXECUTABLE" else binding.original.string
+            for binding in bindings
+        )
+    else:
+        content = current + ("" if not current or current.endswith("\n") else "\n") + assignment
+    draft: Path | None = None
+    try:
+        fd, raw = tempfile.mkstemp(prefix=".env.tela-", dir=Path.cwd())
+        draft = Path(raw)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+        draft.chmod(0o600)
+        if env_path.exists():
+            os.replace(draft, env_path)
+        else:
+            os.link(draft, env_path)
+            draft.unlink()
+    except OSError as exc:
+        if draft is not None:
+            draft.unlink(missing_ok=True)
+        raise OpsError(f"Could not save the confirmed Tela executable path ({type(exc).__name__}).") from None
+    return load_settings()
+
+
 def summary(
     config: Settings,
     runtime: Runtime,
@@ -67,6 +140,7 @@ def summary(
     report_path: Path,
     revision: str,
     state: Instance | None,
+    tela: Any,
 ) -> None:
     from app.engines.tela.command_builder import find_executable
     from app.ops.install_config import configuration_file
@@ -78,9 +152,12 @@ def summary(
     storage_device = runtime.root.stat().st_dev
     system_volume = storage_device == Path("/").stat().st_dev
     try:
-        executable = str(find_executable(config.tela.executable))
+        active_executable = str(find_executable(config.tela.executable))
     except EngineExecutionError:
-        executable = "Not Available"
+        active_executable = "Not Available"
+    executable = str(tela.executable) if tela.executable is not None else active_executable
+    gpu_name = tela.gpu or (report["gpu"]["devices"][0]["name"] if report["gpu"]["devices"] else "Not Available")
+    driver = tela.driver or (report["gpu"]["devices"][0]["driver_version"] if report["gpu"]["devices"] else None)
     gpu_lines = {
         f"GPU {device['id']}": (
             f"{device['name'] or 'Not Available'} / {device['uuid'] or 'Not Available'} / "
@@ -101,12 +178,18 @@ def summary(
         "System RAM": capacity(host["memory_total_bytes"]),
         "Disk available": f"{capacity(host['storage_free_bytes'])} of {capacity(host['storage_total_bytes'])}",
         "Storage filesystem": f"device {storage_device}" + (" (shared with /)" if system_volume else ""),
-        "Tela executable": executable,
-        "Tela version": report["version"] or "Not Verified",
-        "Inference status": "Not Verified by installer" if config.tela.enabled else "Disabled",
+        "Tela Installation": tela.installation,
+        "Tela Version": tela.version or report["version"] or "Not Verified",
+        "Tela Executable": executable,
+        "Configured Tela executable": active_executable,
+        "Tela Compatibility": tela.compatibility,
+        "GPU": gpu_name,
+        "NVIDIA Driver": driver or "Not Available",
+        "Model Root": str(config.tela.model_root),
+        "Tela Engine Enabled": config.tela.enabled,
+        "Inference Status": "Pending Hardware Verification",
         "Database revision": revision,
         "Storage directory": str(runtime.root),
-        "Model directory": str(config.tela.model_root),
         "Configuration file": str(configuration_file().resolve()),
         "Models file": str(config.tela.models_file.resolve()) if config.tela.models_file else "Not Configured",
         "Log directory": str(runtime.log.parent),
@@ -134,6 +217,7 @@ def summary(
 
 
 def install(args: argparse.Namespace) -> None:
+    from app.config.settings import load_settings
     from app.ops.database import (
         current_revision,
         database_path,
@@ -144,9 +228,30 @@ def install(args: argparse.Namespace) -> None:
     from app.ops.install_config import initialize
     from app.ops.service import Runtime
     from app.ops.tela_diagnostics import diagnostic_report
+    from app.ops.tela_install import select as select_tela
 
+    if args.tela_bin is not None:
+        # An explicit path must fail before creating any configuration if it is
+        # missing, incompatible, or unable to answer the required CLI probes.
+        try:
+            select_tela(load_settings(), args)
+        except OpsError:
+            print(f"{'Tela Installation':25} Failed", file=sys.stderr)
+            raise
     stage("Initializing configuration and checking media tools")
     config, created_key = initialize(args)
+    stage("Detecting and validating Tela CLI")
+    try:
+        tela = select_tela(config, args)
+        if tela.executable is not None:
+            config = persist_tela_executable(config, tela.executable)
+    except OpsError:
+        print(f"{'Tela Installation':25} Failed", file=sys.stderr)
+        raise
+    if tela.executable is not None:
+        print(f"PASS Tela {tela.version} {tela.installation.lower()} at {tela.executable}", flush=True)
+    elif tela.reason:
+        print(f"NOT VERIFIED Tela: {tela.reason}", flush=True)
     if not config.tela.model_root.is_dir():
         print("WARN Model root does not exist. Configure an existing directory before GPU inference.")
     if config.tela.models_file is None:
@@ -169,6 +274,12 @@ def install(args: argparse.Namespace) -> None:
     if doctor(config) != 0:
         raise OpsError("Environment diagnostics found required checks that failed.")
     report = asyncio.run(diagnostic_report(config, NvmlMonitor(config.gpu.monitor_interval_seconds)))
+    report["tela_installation"] = {
+        "status": tela.installation, "version": tela.version,
+        "executable": str(tela.executable) if tela.executable is not None else None,
+        "compatibility": tela.compatibility, "source": tela.source,
+        "reason": tela.reason, "nvidia_driver": tela.driver, "gpu": tela.gpu,
+    }
     report_path = save_diagnostics(config, runtime, report)
     if report["version"] is None:
         print(f"WARN Tela version unavailable ({report['reason']}). Base service installation can continue.")
@@ -178,12 +289,33 @@ def install(args: argparse.Namespace) -> None:
     if args.start:
         stage("Checking background service health and readiness")
         state = ensure_ready(config, runtime)
-    summary(config, runtime, args, created_key, report, report_path, revision.describe(), state)
+    summary(config, runtime, args, created_key, report, report_path, revision.describe(), state, tela)
+
+
+def check(args: argparse.Namespace) -> int:
+    from app.config.settings import load_settings
+    from app.ops.__main__ import doctor
+    from app.ops.tela_install import select as select_tela
+
+    config = load_settings()
+    tela = select_tela(config, args, read_only=True)
+    print("==> Read-only environment diagnostics", flush=True)
+    result = doctor(config)
+    print(f"Tela Installation       {tela.installation}")
+    print(f"Tela Version            {tela.version or 'Not Verified'}")
+    print(f"Tela Executable         {tela.executable or 'Not Available'}")
+    print(f"Tela Compatibility      {tela.compatibility}")
+    if tela.reason:
+        print(f"Tela Diagnostic         {tela.reason}")
+    return result
 
 
 def run() -> int:
     try:
-        install(arguments())
+        args = arguments()
+        if args.check:
+            return check(args)
+        install(args)
         return 0
     except OpsError as exc:
         print(f"FAIL {exc}", file=sys.stderr)

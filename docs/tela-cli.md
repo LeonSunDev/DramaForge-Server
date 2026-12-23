@@ -2,9 +2,22 @@
 
 DramaForge Desktop 通过 DramaForge-Server 的 HTTP API 提交任务。服务用现有 SQLite 队列和 GPU 租约调度独立 Tela CLI 子进程，直接使用服务控制的本地输入和输出文件。部署只需 Tela CLI 可执行文件及目标模型目录。旧的 `DF_TELA_URL` 和 YAML `tela.url` 仍可读取，已弃用且不会建立连接。独立运行的旧 Tela Server 或其他 CUDA 进程可能阻止取得租约。
 
+`scripts/install.sh --gpu` 会在 Linux x86_64 上检测兼容 CLI；缺少时使用官方 tag 安装固定的 v0.5.24 到 `tools/tela/`。CLI 归档按 GitHub Release 官方 SHA-256 元数据验证。安装器不会安装系统驱动、模型框架或模型权重。CPU 开发可继续使用 Mock 引擎。
+
+```bash
+bash scripts/install.sh --gpu --start
+bash scripts/install.sh --gpu --skip-tela
+bash scripts/install.sh --install-tela --tela-version 0.5.24 --tela-install-dir tools/tela-v0.5.24
+bash scripts/install.sh --check
+```
+
+默认检测顺序是 `--tela-bin`、已配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela`、项目管理的 Tela 目录。CLI 必须能运行并通过版本、主帮助和 `render --help` 检查。确认后，绝对路径存入 `.env`。兼容的 v0.5.24 会复用；不兼容版本会报告原因和建议版本，不会覆盖。`--install-tela` 可在独立目录安装 CLI，模型验收记录仍须按实际 CLI 版本及权重指纹复核。若 `tela.enabled` 已开启，安装器会保留已有可执行文件与模型验收配置。
+
+`--check` 是只读操作，不下载、安装或写入配置。`--gpu --skip-tela` 允许只装基础服务。macOS 跳过 GPU CLI 自动安装，不影响 CPU Mock。首次安装不会自动启用推理模型或启动 `tela serve`。
+
 ## 配置及实机诊断
 
-`configs/config.example.yaml` 中的 `tela` 配置默认关闭。`DF_TELA__EXECUTABLE` 可指向 Linux 上的绝对路径，包括独立虚拟环境的 `bin/tela`。裸命令只在 PATH 的绝对目录中查找。服务端负责设置 `model_root`；可选 `working_directory` 是管理员控制的启动目录，默认让推理进程在当前 attempt 目录运行。通过 `tela.models_file` 加载 H3 Image 与 H3 Video 配置。启用条件和 Linux 验收命令见 [H3 Image](h3-image.md)。
+`configs/config.example.yaml` 中的 `tela` 配置默认关闭。`.env` 中的 `DF_TELA__EXECUTABLE` 可保存确认过的绝对路径，包括独立工具目录或虚拟环境的 `bin/tela`。裸命令只在 PATH 的绝对目录中查找。服务端负责设置 `model_root`；可选 `working_directory` 是管理员控制的启动目录，默认让推理进程在当前 attempt 目录运行。通过 `tela.models_file` 加载 H3 Image 与 H3 Video 配置。启用条件和 Linux 验收命令见 [H3 Image](h3-image.md)。
 
 ```bash
 command -v tela

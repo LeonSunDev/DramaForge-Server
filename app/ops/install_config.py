@@ -129,8 +129,6 @@ def validate_choices(config: Settings, args: argparse.Namespace) -> None:
     comparisons = (
         ("--storage-root", args.storage_root.resolve() if args.storage_root else None, config.storage_root.resolve()),
         ("--model-root", args.model_root.resolve() if args.model_root else None, config.tela.model_root.resolve()),
-        ("--tela-bin", canonical_executable(args.tela_bin) if args.tela_bin is not None else None,
-         canonical_executable(config.tela.executable)),
         ("--host", args.host, config.host),
         ("--port", args.port, config.port),
         ("--environment", args.environment, config.environment),

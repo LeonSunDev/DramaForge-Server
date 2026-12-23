@@ -21,7 +21,7 @@ Self-hosted, local-first inference for DramaForge Desktop and any application th
 
 DramaForge-Server exposes local image and video inference through an authenticated HTTP API. Clients can upload source media, submit long-running jobs, monitor progress, and download validated results. A persistent queue and exclusive GPU leases coordinate inference on a single server. The service provides infrastructure for animation, motion comics, short dramas, and other video production workflows.
 
-DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. Deployment requires the CLI binary and model files for GPU inference. The service has no dependency on a separate Tela Server. Desktop integration is planned, and other clients can already use the HTTP API.
+DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. When no Tela CLI is found, the Linux GPU installer adds the official v0.5.24 release under `tools/tela/`. An existing incompatible CLI is reported and left in place. The installer never downloads model weights or starts `tela serve`. The service has no dependency on a separate Tela Server. Desktop integration is planned, and other clients can already use the HTTP API.
 
 ## Why DramaForge-Server
 
@@ -98,7 +98,7 @@ These profiles are supplied in [`configs/models.example.yaml`](configs/models.ex
 | Environment | Requirements |
 | --- | --- |
 | **Local development** | macOS or Linux, Python 3.11+ with `venv` and `pip`, SQLite 3.35+ in Python, FFmpeg and ffprobe on PATH. The development Mock engine runs on CPU and requires neither Tela nor a GPU. |
-| **GPU inference** | Linux, an NVIDIA GPU and driver supported by the chosen Tela build, NVML, Tela CLI, and local model weights. Allow enough VRAM, system RAM, and disk for the selected model and workload. The current adapter mappings reference Tela **v0.5.24**. The hardware validation target is an **RTX 4090 with 24 GB VRAM**. |
+| **GPU inference** | Linux, an NVIDIA GPU and driver supported by the chosen Tela build, NVML, Tela CLI (the installer can add v0.5.24), and local model weights. Allow enough VRAM, system RAM, and disk for the selected model and workload. The current adapter mappings reference Tela **v0.5.24**. The hardware validation target is an **RTX 4090 with 24 GB VRAM**. |
 
 ## Quick Start
 
@@ -107,11 +107,12 @@ These profiles are supplied in [`configs/models.example.yaml`](configs/models.ex
 ```bash
 git clone https://github.com/LeonSunDev/DramaForge-Server.git
 cd DramaForge-Server
-bash scripts/install.sh --gpu
-bash scripts/start.sh --background
+bash scripts/install.sh --gpu --start
 ```
 
-The installer creates or reuses `.venv`, initializes missing configuration files and a new API key, upgrades SQLite, and saves a sanitized Tela diagnostic report under the storage root at `runtime/diagnostics/`. On a fresh Linux install, `--gpu` selects production mode. The default listener is `127.0.0.1:8766`. The installer leaves the service stopped unless you pass `--start`.
+The installer creates or reuses `.venv`, initializes missing configuration files and an API key, checks the NVIDIA driver and CUDA compatibility, installs Python dependencies, migrates SQLite, and saves a sanitized Tela diagnostic report under `runtime/diagnostics/`. On Linux x86_64 with a supported NVIDIA driver, `--gpu` reuses a compatible CLI or, when Tela is not found, installs the official pinned v0.5.24 CLI into `tools/tela/`. The confirmed absolute executable path is saved in `.env`. On macOS the GPU Tela download is skipped so CPU Mock development remains available. The installer does not install a driver or CUDA Toolkit, download any model weights, enable unverified models, or start `tela serve`. The default listener is `127.0.0.1:8766`.
+
+New model profiles and Tela inference remain disabled until real hardware verification. Existing model directories, `TELA_MODELS`, weights, and links are left in place. Use `--skip-tela` to install only the base service. `--check` probes the current environment without installing or changing configuration. `--install-tela` permits a separate compatible install when the detected CLI is incompatible. `--tela-version VERSION` selects a release, and `--tela-install-dir PATH` sets its isolated prefix.
 
 For a fresh installation on a data volume that you already mounted and made writable, specify the storage and model roots. `--start` verifies that the managed service responds to both `/health` and `/ready`.
 
@@ -153,7 +154,7 @@ Use the returned `job_id` with the [status and download commands](#check-cancel-
 
 A successful installation confirms the base service and diagnostics. It leaves newly created model profiles and Tela inference disabled pending hardware verification.
 
-1. Provision the NVIDIA driver, a compatible [Tela CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md), and the local weights. The installer can detect an existing CLI on PATH. Use `--tela-bin` to choose the binary when initializing configuration.
+1. Provision a supported NVIDIA driver. The installer checks Tela candidates in this order: `--tela-bin`, configured `DF_TELA__EXECUTABLE`, PATH, `$HOME/.local/bin/tela`, `/usr/local/bin/tela`, then the managed `tools/tela` directory. Every candidate must exist and pass version, top-level help, and `render --help` checks. If none is compatible, `--gpu` installs the tagged [Tela v0.5.24 release](https://github.com/sfumato-ai/tela/releases/tag/v0.5.24) into `tools/tela/`. The upstream installer chooses the CUDA build. Existing incompatible binaries are not replaced; use `--install-tela` to add an isolated version or `--skip-tela` for base service setup.
 2. Edit the generated `models.yaml` to match the installed weights. Follow the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) for the exact target GPU, binary, weights, and request combinations.
 3. Save the reviewed verification records in the matching profiles and enable those profiles and the Tela engine. Restart the service and inspect the authenticated `/v1/capabilities` endpoint.
 
