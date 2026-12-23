@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import platform
 import re
@@ -86,6 +87,37 @@ def _emit_bytes(data: bytes, already_emitted: int) -> int:
     return len(data)
 
 
+def _download_status(path: Path) -> tuple[str, int, int] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        state = value["state"]
+        downloaded = value["downloaded"]
+        total = value["total"]
+        if state not in {"connecting", "downloading", "complete"}:
+            return None
+        if not isinstance(downloaded, int) or not isinstance(total, int):
+            return None
+        return state, downloaded, total
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _download_status_message(status: tuple[str, int, int]) -> str:
+    state, downloaded, total = status
+    if state == "connecting":
+        return "INFO Tela CLI download: connecting to the download host."
+    downloaded_mib = downloaded / 1024**2
+    if total > 0:
+        total_mib = total / 1024**2
+        percent = min(100, round(downloaded * 100 / total))
+        progress = f"{downloaded_mib:.1f} / {total_mib:.1f} MiB ({percent}%)"
+    else:
+        progress = f"{downloaded_mib:.1f} MiB received; server did not provide the total size"
+    if state == "complete":
+        return f"INFO Tela CLI download complete: {progress}. Installing and validating the CLI."
+    return f"INFO Tela CLI download: {progress}."
+
+
 def _run_with_progress(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
     try:
         process = subprocess.Popen(
@@ -96,6 +128,10 @@ def _run_with_progress(command: list[str], *, cwd: Path, env: dict[str, str], ti
 
     started = time.monotonic()
     emitted = 0
+    progress_file = Path(env["DRAMAFORGE_TELA_PROGRESS_FILE"]) if env.get("DRAMAFORGE_TELA_PROGRESS_FILE") else None
+    last_progress_message = ""
+    last_progress_change = started
+    last_status_notice = started
     while True:
         elapsed = time.monotonic() - started
         remaining = timeout - elapsed
@@ -105,12 +141,27 @@ def _run_with_progress(command: list[str], *, cwd: Path, env: dict[str, str], ti
             _emit_bytes(output or b"", emitted)
             raise OpsError(f"Official Tela main branch installer timed out after {int(timeout)} seconds.")
         try:
-            output, _ = process.communicate(timeout=min(15, remaining))
+            output, _ = process.communicate(timeout=min(5, remaining))
         except subprocess.TimeoutExpired as exc:
             current = _emit_bytes(exc.output or b"", emitted)
-            if current == emitted:
-                print("INFO Tela installer is still working; waiting for the download or install step to finish.", flush=True)
+            if current != emitted:
+                last_progress_change = time.monotonic()
             emitted = current
+            status = _download_status(progress_file) if progress_file is not None else None
+            message = _download_status_message(status) if status is not None else ""
+            now = time.monotonic()
+            if message and message != last_progress_message:
+                print(message, flush=True)
+                last_progress_message = message
+                last_progress_change = now
+            elif now - last_progress_change >= 60 and now - last_status_notice >= 60:
+                if status is not None and status[0] == "complete":
+                    print("INFO Tela CLI archive is downloaded; installer is extracting or validating it.", flush=True)
+                elif status is not None:
+                    print(f"WARN {message.removeprefix('INFO ')} No new download data for 60 seconds.", flush=True)
+                else:
+                    print("INFO Tela installer has not produced output for 60 seconds; waiting for the current step.", flush=True)
+                last_status_notice = now
             continue
         output = output or b""
         _emit_bytes(output, emitted)
@@ -261,6 +312,7 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
                 "TELA_INSTALL_DIR": str(stage_prefix),
                 "TELA_OFFLINE": "1", "COMFYUI_MODELS": "off", "TELA_MODELS": str(work / "empty-models"),
                 "DRAMAFORGE_TELA_STAGE": str(work), "DRAMAFORGE_TELA_PYTHON": sys.executable,
+                "DRAMAFORGE_TELA_PROGRESS_FILE": str(work / "tela-progress.json"),
                 "PYTHONPATH": str(Path.cwd()), "LC_ALL": "C",
             })
             (work / "empty-models").mkdir(mode=0o700)

@@ -21,7 +21,7 @@ DramaForge-Server 是由 Tela CLI 驱动的统一 AI 媒体生成服务，提供
 
 DramaForge-Server 将本地图片和视频推理封装为带身份认证的 HTTP API。客户端可以上传源素材、提交耗时任务、查看进度并下载经过校验的产物。持久化任务队列和 GPU 独占租约负责单机推理调度，为 AI 动画、漫剧、短剧及其他影视内容制作流程提供推理基础设施。
 
-服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器会获取 Tela 官方 `main/install.sh` 并安装最新 CLI 到 `tools/tela/`。安装后的 CLI 会与当前 v0.5.24 适配目标比对；其他版本会标为不兼容，且不代表已通过实机验收。已存在的不兼容 CLI 会报告并保留。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 集成仍在计划中，其他客户端已可独立调用 HTTP API。
+服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器优先从 Gitee Tela 源码镜像获取 `main/install.sh`，失败时回退到 GitHub；CUDA CLI 压缩包优先从维护者的阿里云 OSS 镜像下载，失败时回退到 GitHub Releases。当前 OSS 包是 v0.5.24。下载时会显示已接收字节数；服务端提供文件总大小时也会显示百分比。安装后的 CLI 会与当前 v0.5.24 适配目标比对；其他版本会标为不兼容，且不代表已通过实机验收。已存在的不兼容 CLI 会报告并保留。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 集成仍在计划中，其他客户端已可独立调用 HTTP API。
 
 ## 为什么使用 DramaForge-Server
 
@@ -110,7 +110,7 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用兼容 CLI；找不到 Tela 时，会运行官方 `main/install.sh` 并安装最新 CLI 到 `tools/tela/`。安装后的版本只有匹配当前 v0.5.24 适配目标时才会标为兼容；可用 `--tela-version 0.5.24` 指定该版本。确认后的绝对路径会保存到 `.env`。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载任何模型权重、启用未经实机验证的模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
+安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用兼容 CLI；找不到 Tela 时，优先从 Gitee Tela 源码镜像获取 `main/install.sh`，CUDA CLI 压缩包则优先从阿里云 OSS 镜像下载，失败时回退到 GitHub Releases。当前 OSS 包是 v0.5.24。下载期间会显示已接收字节数和可用的百分比。安装后的版本只有匹配当前 v0.5.24 适配目标时才会标为兼容；可用 `--tela-version 0.5.24` 指定该版本。确认后的绝对路径会保存到 `.env`。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载任何模型权重、启用未经实机验证的模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
 
 安装阶段会运行 FFmpeg 和 ffprobe 的版本检查。默认工具不可用时，安装器会根据系统使用包管理器（Ubuntu/Debian 使用 apt-get，Fedora/RHEL 使用 dnf 或 yum，Arch 使用 pacman，macOS 使用 Homebrew）。Linux root 用户直接安装，其他用户通过 sudo 安装。自定义的 `DF_FFMPEG_BINARY` 和 `DF_FFPROBE_BINARY` 路径会保留并要求通过验证。`--check` 和 `scripts/doctor.sh` 只检查，不安装系统依赖。
 

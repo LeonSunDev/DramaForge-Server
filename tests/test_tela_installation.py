@@ -287,17 +287,25 @@ def test_official_installer_failure_does_not_publish_partial_directory(tmp_path:
     assert not prefix.exists()
 
 
-def test_running_installer_streams_partial_output_and_heartbeat(monkeypatch, capsys, tmp_path: Path) -> None:
+def test_running_installer_streams_partial_output_and_download_progress(monkeypatch, capsys, tmp_path: Path) -> None:
     class FakeProcess:
         returncode = None
 
         def __init__(self, command, **kwargs) -> None:
             self.command = command
             self.calls = 0
+            self.progress_file = Path(kwargs["env"]["DRAMAFORGE_TELA_PROGRESS_FILE"])
 
         def communicate(self, timeout):
             self.calls += 1
             if self.calls <= 2:
+                downloaded, total = (
+                    (2097152, 8388608) if self.calls == 1 else (3145728, 0)
+                )
+                self.progress_file.write_text(
+                    f'{{"state":"downloading","downloaded":{downloaded},"total":{total}}}',
+                    encoding="utf-8",
+                )
                 raise subprocess.TimeoutExpired(self.command, timeout, output=b"Downloading Tela archive\n")
             self.returncode = 0
             return b"Downloading Tela archive\nDownload complete\n", None
@@ -307,13 +315,20 @@ def test_running_installer_streams_partial_output_and_heartbeat(monkeypatch, cap
 
     monkeypatch.setattr(tela_install.subprocess, "Popen", FakeProcess)
 
-    result = tela_install._run_with_progress(["/bin/sh", "installer.sh"], cwd=tmp_path, env={}, timeout=1800)
+    result = tela_install._run_with_progress(
+        ["/bin/sh", "installer.sh"],
+        cwd=tmp_path,
+        env={"DRAMAFORGE_TELA_PROGRESS_FILE": str(tmp_path / "progress.json")},
+        timeout=1800,
+    )
 
     assert result.returncode == 0
     assert result.stdout == "Downloading Tela archive\nDownload complete\n"
     output = capsys.readouterr().out
     assert "Downloading Tela archive" in output and "Download complete" in output
-    assert "still working" in output
+    assert "Tela CLI download: 2.0 / 8.0 MiB (25%)" in output
+    assert "Tela CLI download: 3.0 MiB received; server did not provide the total size" in output
+    assert "still working" not in output
 
 
 def test_nonempty_existing_install_directory_is_never_overwritten(tmp_path: Path) -> None:
@@ -331,17 +346,68 @@ def test_nonempty_existing_install_directory_is_never_overwritten(tmp_path: Path
 def test_latest_release_download_is_allowlisted(tmp_path: Path, monkeypatch) -> None:
     data = b"official tela archive fixture"
     url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
-    monkeypatch.setattr(tela_release, "open_upstream", lambda _: BytesIO(data))
+    seen = []
+
+    def open_download(download_url: str):
+        seen.append(download_url)
+        return BytesIO(data)
+
+    monkeypatch.setattr(tela_release, "open_upstream", open_download)
     output = tmp_path / "archive.tar.gz"
 
     tela_release.download_selected(["--retry", "3", url, "-o", str(output)], tmp_path)
 
     assert output.read_bytes() == data
+    assert seen == [tela_release.OSS_CLI_ARCHIVES["tela-linux-x86_64-cu128.tar.gz"]]
     with pytest.raises(OpsError, match="unrecognized release download"):
         tela_release.download_selected(["https://example.invalid/tela.tar.gz", "-o", str(tmp_path / "other")], tmp_path)
 
 
-def test_latest_release_download_retries_network_failures(tmp_path: Path, monkeypatch) -> None:
+def test_cu134_release_download_uses_oss_mirror(tmp_path: Path, monkeypatch) -> None:
+    data = b"official tela archive fixture"
+    github_url = "https://github.com/sfumato-ai/tela/releases/download/v0.5.24/tela-linux-x86_64-cu134.tar.gz"
+    seen = []
+
+    def open_download(url: str):
+        seen.append(url)
+        return BytesIO(data)
+
+    monkeypatch.setattr(tela_release, "open_upstream", open_download)
+
+    tela_release.download_selected([github_url, "-o", str(tmp_path / "archive.tar.gz")], tmp_path)
+
+    assert seen == [tela_release.OSS_CLI_ARCHIVES["tela-linux-x86_64-cu134.tar.gz"]]
+
+
+def test_non_mirrored_version_uses_github_directly(tmp_path: Path, monkeypatch) -> None:
+    data = b"official tela archive fixture"
+    github_url = "https://github.com/sfumato-ai/tela/releases/download/v0.5.25/tela-linux-x86_64-cu128.tar.gz"
+    seen = []
+
+    def open_download(url: str):
+        seen.append(url)
+        return BytesIO(data)
+
+    monkeypatch.setattr(tela_release, "open_upstream", open_download)
+
+    tela_release.download_selected([github_url, "-o", str(tmp_path / "archive.tar.gz")], tmp_path)
+
+    assert seen == [github_url]
+
+
+def test_latest_release_download_publishes_live_progress(tmp_path: Path, monkeypatch) -> None:
+    data = b"official tela archive fixture"
+    url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
+    progress_file = tmp_path / "progress.json"
+    monkeypatch.setenv("DRAMAFORGE_TELA_PROGRESS_FILE", str(progress_file))
+    monkeypatch.setattr(tela_release, "open_upstream", lambda _: BytesIO(data))
+
+    tela_release.download_selected([url, "-o", str(tmp_path / "archive.tar.gz")], tmp_path)
+
+    assert progress_file.read_text(encoding="utf-8") == '{"state": "complete", "downloaded": 29, "total": 0}'
+
+
+def test_oss_release_download_retries_network_failures(tmp_path: Path, monkeypatch) -> None:
     data = b"official tela archive fixture"
     url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
     calls = []
@@ -358,7 +424,30 @@ def test_latest_release_download_retries_network_failures(tmp_path: Path, monkey
 
     tela_release.download_selected([url, "-o", str(output)], tmp_path)
 
-    assert calls == [url, url]
+    mirror_url = tela_release.OSS_CLI_ARCHIVES["tela-linux-x86_64-cu128.tar.gz"]
+    assert calls == [mirror_url, mirror_url]
+    assert output.read_bytes() == data
+
+
+def test_oss_download_failure_falls_back_to_github(tmp_path: Path, monkeypatch) -> None:
+    data = b"official tela archive fixture"
+    github_url = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64-cu128.tar.gz"
+    mirror_url = tela_release.OSS_CLI_ARCHIVES["tela-linux-x86_64-cu128.tar.gz"]
+    calls = []
+
+    def open_download(url: str):
+        calls.append(url)
+        if url == mirror_url:
+            raise URLError("temporary mirror failure")
+        return BytesIO(data)
+
+    monkeypatch.setattr(tela_release, "open_upstream", open_download)
+    monkeypatch.setattr(tela_release.time, "sleep", lambda _: None)
+    output = tmp_path / "archive.tar.gz"
+
+    tela_release.download_selected([github_url, "-o", str(output)], tmp_path)
+
+    assert calls == [mirror_url, mirror_url, mirror_url, mirror_url, github_url]
     assert output.read_bytes() == data
 
 
@@ -396,7 +485,25 @@ def test_main_installer_fetch_retries_temporary_network_failure(monkeypatch, tmp
     assert len(calls) == 2 and installer.read_bytes() == script
 
 
-def test_main_installer_is_fetched_from_official_main_branch(tmp_path: Path, monkeypatch) -> None:
+def test_main_installer_falls_back_to_github_when_gitee_is_unavailable(monkeypatch, tmp_path: Path) -> None:
+    script = b'#!/bin/sh\nREPO="sfumato-ai/tela"\n'
+    seen = []
+
+    def read(url: str, subject: str, limit: int) -> bytes:
+        seen.append(url)
+        if url == tela_release.MAIN_INSTALLER:
+            raise OpsError("Gitee network unavailable")
+        return script
+
+    monkeypatch.setattr(tela_release, "read_upstream", read)
+
+    installer = tela_release.prepare_installer(tmp_path)
+
+    assert seen == [tela_release.MAIN_INSTALLER, tela_release.OFFICIAL_MAIN_INSTALLER]
+    assert installer.read_bytes() == script
+
+
+def test_main_installer_is_fetched_from_gitee_main_branch(tmp_path: Path, monkeypatch) -> None:
     script = b'#!/bin/sh\nREPO="sfumato-ai/tela"\n'
     seen = []
 
@@ -408,7 +515,7 @@ def test_main_installer_is_fetched_from_official_main_branch(tmp_path: Path, mon
 
     installer = tela_release.prepare_installer(tmp_path)
 
-    assert seen == [(tela_release.MAIN_INSTALLER, "main branch install.sh", 128 * 1024)]
+    assert seen == [(tela_release.MAIN_INSTALLER, "Gitee main branch install.sh", 128 * 1024)]
     assert installer.read_bytes() == script
 
 
