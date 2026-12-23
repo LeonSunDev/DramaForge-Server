@@ -12,9 +12,9 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-安装器创建或复用 `.venv`，初始化缺失的 `.env`、`config.yaml` 和 `models.yaml`，生成 API Key，准备数据目录，迁移数据库并执行诊断。Linux 首次使用 `--gpu` 时默认选择 `production`，监听地址默认为 `127.0.0.1:8766`。`--gpu` 还会检查 Tela CLI；没有兼容 CLI 时，在 Linux x86_64 的受支持 NVIDIA 驱动上优先从 Gitee Tela 源码镜像获取 `main/install.sh`，镜像不可用时回退到 GitHub。CUDA 归档优先从维护者的阿里云 OSS 镜像下载，失败时回退到 GitHub Releases；目前镜像包是 v0.5.24。下载阶段会显示已接收大小和可用的百分比。DramaForge 当前适配器目标是 v0.5.24；安装了其他版本时会报告为不兼容，需重新验收。确认后的绝对路径保存到 `.env`，CLI 放在被 Git 忽略的 `tools/tela/` 下。用 `DF_INSTALL_PYTHON` 指定创建新虚拟环境的解释器。
+安装器创建或复用 `.venv`，初始化缺失的 `.env`、`config.yaml` 和 `models.yaml`，生成 API Key，准备数据目录，迁移数据库并执行诊断。Linux 首次使用 `--gpu` 时默认选择 `production`，监听地址默认为 `127.0.0.1:8766`。`--gpu` 还会检查 Tela CLI；没有兼容 CLI 时，在 Linux x86_64 的受支持 NVIDIA 驱动上优先从 Gitee Tela 源码镜像获取 `main/install.sh`，镜像不可用时回退到 GitHub。CUDA 归档优先从维护者的阿里云 OSS 镜像下载，失败时回退到 GitHub Releases；目前镜像包是 v0.5.24。下载阶段会显示已接收大小和可用的百分比。安装器接受 v0.5.24 和 v0.5.26；v0.5.26 使用 `--tela-version 0.5.26` 从 GitHub 下载。确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用该配置。H3 模型验收证据仍绑定 v0.5.24，v0.5.26 推理前需要重新实机验收。CLI 放在被 Git 忽略的 `tools/tela/` 下。用 `DF_INSTALL_PYTHON` 指定创建新虚拟环境的解释器。
 
-安装器不会安装 NVIDIA 驱动、CUDA Toolkit、PyTorch 或 ComfyUI，不会下载 H3、FL2VA、Ref2VA、Qwen3-VL、VAE、LoRA 或 SeedVR2 权重，也不会启动 `tela serve`。v0.5.24 的官方发布资源要求至少 CUDA 12.8 / R570；驱动报告 CUDA 13.0 及以上时至少需要 R580。构建选择仍交给 Tela 官方安装器。它不会移动、覆盖或删除现有模型目录和软链接。新建 Tela 与模型配置保持禁用，直到完成真实 GPU 验收。macOS 会跳过不支持的 GPU CLI 自动安装，CPU Mock 开发流程不受影响。
+安装器不会安装 NVIDIA 驱动、CUDA Toolkit、PyTorch 或 ComfyUI，不会下载 H3、FL2VA、Ref2VA、Qwen3-VL、VAE、LoRA 或 SeedVR2 权重，也不会启动 `tela serve`。Tela v0.5.24/v0.5.26 的官方发布资源要求至少 CUDA 12.8 / R570；驱动报告 CUDA 13.0 及以上时至少需要 R580。构建选择仍交给 Tela 官方安装器。它不会移动、覆盖或删除现有模型目录和软链接。新建 Tela 与模型配置保持禁用，直到完成真实 GPU 验收。macOS 会跳过不支持的 GPU CLI 自动安装，CPU Mock 开发流程不受影响。
 
 ```bash
 bash scripts/install.sh --gpu \
@@ -33,7 +33,7 @@ bash scripts/install.sh --gpu \
 | `--tela-bin PATH` | 优先选择已安装的 Tela 可执行文件，也可传入 PATH 命令。路径必须通过版本与帮助检查，无效时安装失败。 |
 | `--install-tela` | 允许在检测到不兼容 CLI 时安装独立的 latest CLI。可用 `--tela-version VERSION` 指定版本，不会覆盖原有二进制。 |
 | `--skip-tela` | 跳过自动下载和安装，仅完成基础服务安装。 |
-| `--tela-version VERSION` | 安装指定版本。默认使用官方 main 安装器的 `latest`；当前适配器目标为 `0.5.24`。需结合 `--gpu` 或 `--install-tela`。 |
+| `--tela-version VERSION` | 安装指定版本。默认使用官方 main 安装器的 `latest`；安装检查支持 `0.5.24` 和 `0.5.26`。需结合 `--gpu` 或 `--install-tela`。 |
 | `--tela-install-dir PATH` | 设置 Tela 安装前缀。默认 `tools/tela/`；另一个版本会使用独立前缀。 |
 | `--host HOST` / `--port PORT` / `--environment ENV` | 设置监听地址、端口和运行环境。 |
 | `--start` | 安装成功后后台启动服务，并核验同一托管实例的 `/health` 和 `/ready`。已有的健康实例会复用。 |
@@ -45,7 +45,7 @@ bash scripts/install.sh --gpu \
 - 进程环境变量优先于 `.env`，后者优先于 YAML。默认读取项目内的 `config.yaml`，可通过进程环境中的 `DF_CONFIG_FILE` 指向其他 YAML。安装参数用于初始化新配置。若与现有有效值冲突，先明确编辑对应设置再重试。
 - 安装器保留现有配置和密钥，并将项目的 `.env` 设为 `0600`。有效的环境变量或 YAML 密钥继续生效。已有配置只含示例密钥时，需先换成独立密钥。首次交互安装可以显示一次新密钥。重复安装和非交互安装只在显式传入 `--show-key` 时显示完整密钥。
 - 数据根下包含 `database/`、`assets/`、`temp/`、`jobs/`、`logs/`、`runtime/` 和 `backups/`。资产和临时目录须在同一本地文件系统。后台日志位于 `logs/server.log`，诊断报告保存在 `runtime/diagnostics/install-*/tela-capabilities.json`。
-- Tela 检测顺序为显式 `--tela-bin`、配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela`、项目管理目录。每个候选必须可执行，并成功回答版本、主帮助和 `render --help`。兼容的已安装 CLI 会直接复用。无 CLI 时 `--gpu` 优先从 Gitee 源码镜像获取 `main/install.sh`，网络失败时回退到 GitHub；CUDA 归档优先从维护者 OSS 镜像下载，失败时回退到官方 GitHub Releases。DramaForge 只允许该脚本请求 Tela 官方 Linux x86_64 CUDA 归档，并在临时目录安装后验证可执行文件、版本和帮助。当前适配器目标仍为 v0.5.24，其他版本标为不兼容并需重新验收。若已有 CLI 不兼容，安装器不会自动覆盖；可明确传入 `--install-tela` 安装分离版本。
+- Tela 检测顺序为显式 `--tela-bin`、配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela`、项目管理目录。每个候选必须可执行，并成功回答版本、主帮助和 `render --help`。安装检查接受 v0.5.24 和 v0.5.26。无 CLI 时 `--gpu` 优先从 Gitee 源码镜像获取 `main/install.sh`，网络失败时回退到 GitHub；CUDA 归档优先从维护者 OSS 镜像下载，失败时回退到官方 GitHub Releases。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用。当前 H3 模型验收目标为 v0.5.24，v0.5.26 推理前需重新验收。若已有其他版本的 CLI，安装器不会自动覆盖；可明确传入 `--install-tela` 安装分离版本。
 - 诊断结果按 `PASS`、`WARN`、`FAIL` 和 `NOT VERIFIED` 报告。缺少 Tela、GPU 或权重时，基础服务可使用 `--skip-tela` 安装。Tela 版本和帮助检查不会执行推理，也不会调用 `tela serve`。真实推理需要本机 NVIDIA 驱动、Tela CLI 和自行准备的权重，完成 [H3 实机验收](phase2-acceptance.md)后再启用模型。驱动或 CUDA 不兼容、网络失败、安装器返回非零状态时，`--gpu` 安装以非零状态退出。
 - 服务默认仅在回环地址监听。需要远程连接时，先配置 TLS 和访问限制。业务接口使用 `Authorization: Bearer <API Key>`。
 

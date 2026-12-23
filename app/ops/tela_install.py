@@ -24,6 +24,7 @@ from app.ops import OpsError
 from app.ops.install import DEFAULT_TELA_VERSION
 
 COMPATIBLE_VERSION = "0.5.24"
+SUPPORTED_CLI_VERSIONS = frozenset({COMPATIBLE_VERSION, "0.5.26"})
 
 
 @dataclass(frozen=True)
@@ -67,17 +68,38 @@ def _check_candidate(config: Settings, candidate: str | Path) -> tuple[Path, dic
         report = _probe(config, executable)
     except (OSError, RuntimeError, ValueError):
         return None
-    if _version(report.get("version")) is None:
-        return None
-    help_ok = bool((report.get("probes", {}).get("help") or {}).get("ok"))
-    render_ok = bool((report.get("probes", {}).get("render_help") or {}).get("ok"))
-    if not help_ok or not render_ok:
+    if _candidate_failure(report) is not None:
         return None
     return executable, report
 
 
 def _compatibility(report: dict[str, Any]) -> str:
-    return "Compatible" if report.get("version") == COMPATIBLE_VERSION else "Incompatible"
+    return "Compatible" if report.get("version") in SUPPORTED_CLI_VERSIONS else "Incompatible"
+
+
+def _supported_versions() -> str:
+    return " or ".join(f"v{version}" for version in sorted(SUPPORTED_CLI_VERSIONS))
+
+
+def _candidate_failure(report: dict[str, Any]) -> str | None:
+    probes = report.get("probes", {})
+    if _version(report.get("version")) is None:
+        probe = probes.get("version", {})
+        detail = f"exit={probe.get('exit_code')}, error={probe.get('error_code')}"
+        snippet = str(probe.get("text", "")).strip().splitlines()
+        if snippet:
+            detail += f", output={snippet[-1][:180]}"
+        return f"--version did not report a valid version ({detail})"
+    for name, label in (("help", "--help"), ("render_help", "render --help")):
+        probe = probes.get(name, {})
+        if probe.get("ok"):
+            continue
+        detail = f"exit={probe.get('exit_code')}, error={probe.get('error_code')}"
+        snippet = str(probe.get("text", "")).strip().splitlines()
+        if snippet:
+            detail += f", output={snippet[-1][:180]}"
+        return f"{label} probe failed ({detail})"
+    return None
 
 
 def _emit_bytes(data: bytes, already_emitted: int) -> int:
@@ -224,7 +246,7 @@ def find_installed(config: Settings, args: Any) -> TelaSelection | None:
         if source == "--tela-bin":
             if compatibility != "Compatible":
                 raise OpsError(
-                    f"Explicit Tela is v{version}, incompatible with this server's v{COMPATIBLE_VERSION} adapter. "
+                    f"Explicit Tela is v{version}; supported CLI versions are {_supported_versions()}. "
                     "Choose a compatible --tela-bin or request an isolated --install-tela installation."
                 )
             return selection
@@ -255,7 +277,7 @@ def nvidia_preflight(version: str) -> tuple[str, str, str]:
     driver = driver_match.group(1)
     cuda = tuple(int(part) for part in cuda_match.group(1).split("."))
     major_minor = (cuda[0], cuda[1] if len(cuda) > 1 else 0)
-    if version in {DEFAULT_TELA_VERSION, COMPATIBLE_VERSION}:
+    if version == DEFAULT_TELA_VERSION or version in SUPPORTED_CLI_VERSIONS:
         # The upstream main installer selects cu134 for CUDA 13+ and cu128 for
         # CUDA 12.8+, based on nvidia-smi output.
         driver_parts = tuple(int(part) for part in driver.split("."))
@@ -330,10 +352,15 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
             executable = stage_prefix / "bin/tela"
             if not executable.is_file() or not os.access(executable, os.X_OK):
                 raise OpsError("Official Tela main branch installer exited successfully but did not create bin/tela.")
-            checked = _check_candidate(config, executable)
-            if checked is None:
-                raise OpsError(f"New Tela at {executable} failed version, top-level help, or render-help checks.")
-            _, report = checked
+            try:
+                report = _probe(config, executable)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise OpsError(
+                    f"New Tela at {executable} could not complete CLI validation ({type(exc).__name__})."
+                ) from None
+            failure = _candidate_failure(report)
+            if failure is not None:
+                raise OpsError(f"New Tela at {executable} failed CLI validation: {failure}.")
             actual = str(report["version"])
             if version != DEFAULT_TELA_VERSION and actual != version:
                 raise OpsError(f"Official Tela installer requested v{version} but installed v{actual}.")
@@ -375,8 +402,8 @@ def select(config: Settings, args: Any, *, read_only: bool = False) -> TelaSelec
         return TelaSelection("Skipped", None, None, "Unverified", "macOS", "GPU CLI installation is Linux-only; CPU Mock remains available")
     if found is not None and not explicit_install:
         raise OpsError(
-            f"Installed Tela v{found.version} at {found.executable} is incompatible; this server recommends "
-            f"v{COMPATIBLE_VERSION}. Existing binaries were left untouched. Use --install-tela for a separate "
+            f"Installed Tela v{found.version} at {found.executable} is incompatible; supported CLI versions are "
+            f"{_supported_versions()}. Existing binaries were left untouched. Use --install-tela for a separate "
             "compatible installation, or --skip-tela for base service setup."
         )
 

@@ -123,16 +123,33 @@ def test_incompatible_binary_is_preserved_and_requires_explicit_install(tmp_path
     assert incompatible.read_bytes() == before
 
 
-@pytest.mark.parametrize("requested", [None, "0.5.24", "0.6.1"])
+def test_tela_0526_is_accepted_as_a_supported_cli(tmp_path: Path, monkeypatch) -> None:
+    executable = fake_tela(tmp_path / "tela-0.5.26", "0.5.26")
+    monkeypatch.setattr(tela_install.shutil, "which", lambda name, path=None: None)
+
+    result = tela_install.select(config(str(executable)), args(gpu=True))
+
+    assert result.version == "0.5.26"
+    assert result.compatibility == "Compatible"
+
+
+@pytest.mark.parametrize(
+    ("requested", "actual_version", "compatibility"),
+    [
+        (None, "0.5.24", "Compatible"),
+        ("0.5.24", "0.5.24", "Compatible"),
+        ("0.5.26", "0.5.26", "Compatible"),
+        ("0.6.1", "0.6.1", "Incompatible"),
+    ],
+)
 def test_official_install_uses_requested_version_and_independent_prefix(
-    tmp_path: Path, monkeypatch, requested: str | None,
+    tmp_path: Path, monkeypatch, requested: str | None, actual_version: str, compatibility: str,
 ) -> None:
     monkeypatch.setattr(tela_install.platform, "system", lambda: "Linux")
     monkeypatch.setattr(tela_install.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(tela_install.shutil, "which", lambda name, path=None: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
     monkeypatch.setattr(tela_install.subprocess, "run", lambda *a, **k: nvidia_result())
     target_version = requested or "latest"
-    actual_version = "0.5.24" if requested is None else requested
     prefix = tmp_path / "isolated tela"
     created: list[Path] = []
 
@@ -158,7 +175,7 @@ def test_official_install_uses_requested_version_and_independent_prefix(
     assert result.installation == "Installed"
     assert result.executable == prefix / "bin/tela"
     assert result.version == actual_version
-    assert result.compatibility == ("Compatible" if actual_version == "0.5.24" else "Incompatible")
+    assert result.compatibility == compatibility
     assert created and created[0].is_file()
     assert not (prefix / "TELA_MODELS").exists()
 
@@ -285,6 +302,20 @@ def test_official_installer_failure_does_not_publish_partial_directory(tmp_path:
         tela_install._run_official_installer("latest", prefix, config())
 
     assert not prefix.exists()
+
+
+def test_candidate_failure_names_the_exact_failed_cli_probe() -> None:
+    report = {
+        "version": "0.5.24",
+        "probes": {
+            "help": {"ok": True},
+            "render_help": {"ok": False, "exit_code": 2, "error_code": None, "text": "[stderr] invalid args"},
+        },
+    }
+
+    failure = tela_install._candidate_failure(report)
+
+    assert failure == "render --help probe failed (exit=2, error=None, output=[stderr] invalid args)"
 
 
 def test_running_installer_streams_partial_output_and_download_progress(monkeypatch, capsys, tmp_path: Path) -> None:
@@ -526,7 +557,8 @@ def test_main_installer_rejects_unexpected_repository(tmp_path: Path, monkeypatc
         tela_release.prepare_installer(tmp_path)
 
 
-def test_cuda_preflight_checks_official_driver_floor(monkeypatch) -> None:
+@pytest.mark.parametrize("version", ["0.5.24", "0.5.26"])
+def test_cuda_preflight_checks_official_driver_floor(monkeypatch, version: str) -> None:
     monkeypatch.setattr(tela_install.platform, "system", lambda: "Linux")
     monkeypatch.setattr(tela_install.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(tela_install.shutil, "which", lambda name, path=None: "/usr/bin/nvidia-smi")
@@ -537,7 +569,7 @@ def test_cuda_preflight_checks_official_driver_floor(monkeypatch) -> None:
     )
 
     with pytest.raises(OpsError, match="CUDA 12.8 / R570"):
-        tela_install.nvidia_preflight("0.5.24")
+        tela_install.nvidia_preflight(version)
 
 
 def test_installed_managed_cli_is_reused_on_repeat(tmp_path: Path, monkeypatch) -> None:

@@ -44,6 +44,32 @@ else:
     assert not result["available"] and set(result["capabilities"].values()) == {"unverified"}
 
 
+@pytest.mark.asyncio
+async def test_render_help_is_probed_even_when_help_layout_is_unrecognized(tmp_path: Path) -> None:
+    program = tmp_path / "sample-cli"
+    program.write_text(f"""#!{sys.executable}
+import sys
+argv = sys.argv[1:]
+if argv == ['--help']:
+    print('Commands: render [OPTIONS], doctor [OPTIONS]')
+elif argv == ['--version']:
+    print('tela v0.5.24')
+elif argv == ['render', '--help']:
+    print('render flags: --prompt --output')
+else:
+    raise ValueError('unexpected command')
+""")
+    program.chmod(0o700)
+
+    result = await probe_cli(
+        TelaSettings(enabled=True, executable=str(program), working_directory=tmp_path),
+    )
+
+    assert result["probes"]["help"]["ok"]
+    assert result["probes"]["render_help"]["ok"]
+    assert result["probes"]["doctor_help"]["status"] == "command_not_advertised"
+
+
 def test_cli_config_yaml_and_env_override_without_http_fallback(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config.yaml"
     config.write_text("tela:\n  enabled: true\n  executable: tela\n  termination_grace_seconds: 8\n  url: http://legacy.invalid\n")

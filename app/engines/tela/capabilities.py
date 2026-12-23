@@ -90,7 +90,9 @@ async def probe_cli(
         if match is not None:
             report["version"] = match.group(1)
         for command in ("render", "doctor"):
-            if _mentions_command(help_text, command):
+            # `render --help` is a safe direct probe and does not require a
+            # particular top-level help layout (which has changed upstream).
+            if command == "render" or _mentions_command(help_text, command):
                 detail = await probe(f"{command}_help", (command, "--help"))
                 if command == "render":
                     report["render_flags_observed"] = sorted(set(re.findall(r"(?<![\w-])(?:--[a-z][a-z0-9-]*|-o)\b", detail)))
