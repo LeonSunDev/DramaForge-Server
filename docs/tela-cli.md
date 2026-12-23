@@ -27,6 +27,14 @@ DF_TELA__EXECUTABLE=/srv/tela/.venv/bin/tela ./scripts/tela-doctor.sh --output .
 
 诊断读取版本和帮助，只有主帮助列出 `render` 或 `doctor` 时才查询各自帮助。另采集模型目录是否存在、NVML、驱动、GPU UUID、显存及可观察的旧服务进程。进程清单无法读取时标为未知。脱敏报告可保存为新文件供操作者核对。参数证据见 [CLI 能力表](tela-cli-capabilities.md)。
 
+## 低显存预算与量化
+
+NVML 报告 GPU UUID、CUDA compute capability、总/空闲显存和驱动；安装报告还包含系统总内存与可用内存。初始 VRAM budget 建议为 8 GB 卡 6 GiB、12 GB 卡 10 GiB、16 GB 卡 14 GiB、24 GB 卡 20 GiB。非标准容量根据空闲显存并预留空间建议。预算只是配置起点，GPU 租约在执行前使用新鲜 NVML 样本检查实际空闲显存；任务仍遵循独占租约和外部进程检测。
+
+模型配置使用 Tela 参数 `vram_budget`、可选 `ram_budget` 和可选绝对路径 `spill_dir`。配置为 `auto` 时不传 RAM 或 spill 参数；设置具体值时，catalog 只在实际 CLI `render --help` 确认对应参数后允许运行。v0.5.24 的参数和 H3 INT4 类型见 [官方 v0.5.24 CLI 文档](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md)。支持配置 `dit: int8`/`dit: w4a8` 与 `text: int8`/`text: int4`；weight filename 必须和选择的权重布局一致。服务不下载 INT4 文件，不转换 INT8 权重。
+
+验收时必须设置固定数值 `vram_budget`。验收记录同时绑定 GPU UUID、CLI 版本和 SHA256、权重指纹、量化配置、预算、profile 指纹及实测参数；不同 GPU 或预算不复用原记录。执行元数据记录实测 CLI 时长、采样显存峰值及 GPU 利用率。可在 `gpu.rental_hourly_rate`/`gpu.rental_currency` 设置运营者掌握的单价，费用估算为该单价乘以任务实测 CLI 时长。用 `scripts/compare-gpu-performance.sh` 对比 RTX 3080 Ti 与 RTX 4090 的成功真实验收记录。
+
 ## 安全执行与租约
 
 - 映射由服务端代码持有，校验结构化参数、模型 ID、checkpoint 与 attempt 树。子进程接收独立 argv，保留引号、换行及 Unicode 字符。H3 Image 把原文写入 attempt 独占的私有文件，并向 CLI 传递由服务生成的 `@file` 引用。输入使用 attempt 副本，输出只从 `output/` 中选取普通文件并由 AssetService 验证媒体及登记。

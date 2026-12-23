@@ -1,5 +1,6 @@
 import os
 import re
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,6 +20,8 @@ class GpuSettings(BaseModel):
     acquisition_timeout_seconds: float = Field(default=300, ge=0.01, le=86400)
     monitor_interval_seconds: float = Field(default=2, ge=0.01, le=300)
     lock_directory: Path | None = None
+    rental_hourly_rate: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=4)
+    rental_currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
 
     @field_validator("allowed_devices", mode="before")
     @classmethod

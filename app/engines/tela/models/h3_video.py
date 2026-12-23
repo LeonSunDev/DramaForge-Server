@@ -163,8 +163,8 @@ class VideoDefaults(Schema):
 
 
 class VideoQuantization(Schema):
-    dit: Literal["int8"] = "int8"
-    text: Literal["int8"] = "int8"
+    dit: Literal["int8", "w4a8"] = "int8"
+    text: Literal["int8", "int4"] = "int8"
     video_vae_encoder: Literal["int8"] = "int8"
     video_vae_decoder: Literal["int8"] = "int8"
     audio_vae: Literal["fp32"] = "fp32"
@@ -183,7 +183,9 @@ class H3VideoModel(Schema):
     lora: str | None = None
     preset: Literal["base", "lightx2v-8", "pika-6"] = "base"
     quant: VideoQuantization = Field(default_factory=VideoQuantization)
-    vram_budget: str = Field(default="20gb", pattern=r"^(?:auto|[1-9][0-9]{0,4}(?:mb|mib|gb|gib))$")
+    vram_budget: str = Field(default="auto", pattern=r"^(?:auto|[1-9][0-9]{0,4}(?:mb|mib|gb|gib))$")
+    ram_budget: str = Field(default="auto", pattern=r"^(?:auto|[1-9][0-9]{0,5}(?:mb|mib|gb|gib))$")
+    spill_dir: str | None = None
     modes: list[Mode] = Field(min_length=1)
     audio_modes: list[Audio] = Field(default=["generate", "none"], min_length=1)
     resources: ImageResources = Field(default_factory=ImageResources)
@@ -205,6 +207,8 @@ class H3VideoModel(Schema):
             raise ValueError("Distilled presets require the corresponding family and explicit LoRA")
         if self.defaults.audio_mode not in self.audio_modes:
             raise ValueError("Default audio mode must be enabled")
+        if self.spill_dir is not None and (not Path(self.spill_dir).is_absolute() or "\x00" in self.spill_dir or "\n" in self.spill_dir):
+            raise ValueError("spill_dir must be an absolute local directory")
         if self.verification:
             cases = self.verification.cases
             if (self.verification.lora_sha256 is not None) != (self.lora is not None):
@@ -298,14 +302,19 @@ def video_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             lora = f"{path}:1.0:fold"
         args = [
             "render", "--models", str(config.model_root), "--checkpoint", str(checkpoint), "--text-encoder", str(encoder),
-            "--video-vae", str(vae), "--quant", "dit=int8", "--quant", "text=int8",
-            "--quant", "vae-video-enc=int8", "--quant", "vae-video-dec=int8",
+            "--video-vae", str(vae), "--quant", f"dit={profile.quant.dit}", "--quant", f"text={profile.quant.text}",
+            "--quant", f"vae-video-enc={profile.quant.video_vae_encoder}",
+            "--quant", f"vae-video-dec={profile.quant.video_vae_decoder}",
             "--lora", lora, "--sampler", params.sampler, "--cfg", str(params.cfg), "--shift", shift,
             "--size", f"{params.width}x{params.height}", "--frames", str(params.frames),
             "--seed", str(params.seed), "--vram-budget", profile.vram_budget,
             "--crf", str(params.crf), "--video-codec", params.video_codec,
             "--preview", "off", "--offline", "--metadata", "none",
         ]
+        if profile.ram_budget != "auto":
+            args.extend(("--ram-budget", profile.ram_budget))
+        if profile.spill_dir is not None:
+            args.extend(("--spill-dir", profile.spill_dir))
         args.extend(("--knots", knots) if knots else ("--steps", str(params.steps)))
         args.extend(("--audio", str(inputs[-1]) if params.audio_mode == "forced" else params.audio_mode))
         if first:

@@ -30,6 +30,8 @@ class GpuDevice:
     temperature_c: int | None = None
     driver_version: str | None = None
     processes: tuple[GpuProcess, ...] | None = None
+    compute_capability: str | None = None
+    architecture: str | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,20 @@ def _text(value: Any) -> str | None:
 def _number(value: Any) -> int | None:
     # NVML may represent an unavailable byte count as UINT64_MAX.
     return value if isinstance(value, int) and 0 <= value < 2**64 - 1 else None
+
+
+def _architecture(capability: Any) -> tuple[str | None, str | None]:
+    if not isinstance(capability, tuple) or len(capability) != 2:
+        return None, None
+    major, minor = capability
+    if type(major) is not int or type(minor) is not int or major < 1 or minor < 0:
+        return None, None
+    compute = f"{major}.{minor}"
+    generation = {
+        (7, 5): "Turing", (8, 0): "Ampere", (8, 6): "Ampere", (8, 9): "Ada Lovelace",
+        (9, 0): "Hopper", (10, 0): "Blackwell", (10, 1): "Blackwell", (12, 0): "Blackwell",
+    }.get((major, minor), "NVIDIA CUDA")
+    return compute, f"{generation} (SM {major}{minor})"
 
 
 def read_nvml(nvml: Any) -> GpuSnapshot:
@@ -87,6 +103,7 @@ def read_nvml(nvml: Any) -> GpuSnapshot:
             memory = probe("nvmlDeviceGetMemoryInfo")
             rates = probe("nvmlDeviceGetUtilizationRates")
             processes = probe("nvmlDeviceGetComputeRunningProcesses")
+            compute_capability, architecture = _architecture(probe("nvmlDeviceGetCudaComputeCapability"))
             devices.append(GpuDevice(
                 id=index,
                 uuid=_text(probe("nvmlDeviceGetUUID")),
@@ -105,6 +122,8 @@ def read_nvml(nvml: Any) -> GpuSnapshot:
                     )
                     for process in processes
                 ),
+                compute_capability=compute_capability,
+                architecture=architecture,
             ))
         return GpuSnapshot(True, tuple(devices), collected_at)
     finally:

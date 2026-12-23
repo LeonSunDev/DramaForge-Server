@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from app import main
 from app.config.settings import GpuSettings, TelaSettings, settings
 from app.engines.tela.models.catalog import load_model_profiles
+from app.engines.tela.models.h3_image import profile_fingerprint
 from app.engines.tela.models.h3_video import H3VideoModel, VideoRequest
 from app.gpu.monitor import GpuProcess
 from tests.test_gpu_leases import SimulatedMonitor, simulated_device
@@ -103,9 +104,11 @@ def profile(tmp_path, family="h3-fl2va", **kwargs):
     root = tmp_path / "weights"
     return {
         "id": "fl" if family == "h3-fl2va" else "ref", "name": "Video fixture", "family": family,
-        "checkpoint": str(root / "checkpoint"), "text_encoder": str(root / "encoder"),
+        "checkpoint": str(root / "minimax_h3_fl2va_pruned_int8_convrot.safetensors"),
+        "text_encoder": str(root / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"),
         "video_vae": str(root / "vae" / "minimax_h3_video_vae_int8_convrot.safetensors"),
         "audio_vae": str(root / "vae" / "minimax_h3_audio_vae_fp32.safetensors"),
+        "vram_budget": "1gib",
         "modes": ["text_to_video", "image_to_video", "last_frame_to_video", "first_last_frame"]
         if family == "h3-fl2va" else ["reference_to_video"],
         "audio_modes": ["none", "generate", "forced"],
@@ -160,6 +163,11 @@ def video_client(tmp_path, monkeypatch):
         else:
             cases = [{"mode": "reference_to_video", "audio_mode": "none", "image_references": 2},
                      {"mode": "reference_to_video", "audio_mode": "none", "video_references": 1}]
+        profile_model = H3VideoModel.model_validate(model)
+        verification.update(
+            profile_sha256=profile_fingerprint(profile_model), vram_budget=profile_model.vram_budget,
+            quantization=profile_model.quant.model_dump(),
+        )
         model.update(enabled=True, verification={**verification, "cases": cases} if model["id"] != "pending" else None)
     file = tmp_path / "models.yaml"
     file.write_text(yaml.safe_dump({"models": data}))

@@ -6,10 +6,11 @@ import logging
 import os
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from app.config.settings import TelaSettings
+from app.config.settings import GpuSettings, TelaSettings
 from app.engines.base import (
     EngineExecutionError,
     EngineResult,
@@ -24,7 +25,8 @@ from app.engines.tela.command_builder import (
     find_executable,
 )
 from app.engines.tela.executor import CliExecution, CliExecutor, CliResult
-from app.gpu.monitor import GpuMonitor
+from app.gpu.budgets import parse_vram_budget_mb, suggest_vram_budget
+from app.gpu.monitor import GpuDevice, GpuMonitor
 from app.gpu.resources import ResourceRequest
 
 # These tables only acquire entries after the target executable and model
@@ -34,7 +36,9 @@ SERVER_CHECKPOINTS: dict[str, Path] = {}
 logger = logging.getLogger(__name__)
 
 
-def record_execution(context: ExecutionContext, result: CliResult) -> None:
+def record_execution(
+    context: ExecutionContext, result: CliResult, performance: dict[str, Any] | None = None,
+) -> None:
     logs = contained(context.working_directory, context.working_directory / "logs")
     record = logs / "tela-execution.json"
     try:
@@ -51,6 +55,7 @@ def record_execution(context: ExecutionContext, result: CliResult) -> None:
             "finished_at": result.finished_at.isoformat(), "duration_seconds": result.duration_seconds, "startup_seconds": result.startup_seconds,
             "timed_out": result.timed_out, "cancel_requested": result.cancel_requested,
             "termination_confirmed": result.termination_confirmed, "log_truncated": result.log_truncated,
+            "performance": performance or {},
         }, stream)
 
 
@@ -63,7 +68,7 @@ class TelaCliEngine:
     def __init__(
         self, config: TelaSettings, monitor: GpuMonitor,
         operations: Mapping[str, VerifiedOperation],
-        models: Mapping[str, Path], *, secrets: tuple[str, ...] = (),
+        models: Mapping[str, Path], *, secrets: tuple[str, ...] = (), gpu_settings: GpuSettings | None = None,
     ) -> None:
         self.config = config
         self.monitor = monitor
@@ -75,7 +80,25 @@ class TelaCliEngine:
         self.runner_timeout_seconds = config.execution_timeout_seconds + config.termination_grace_seconds + 20
         self.release_timeout_seconds = config.termination_grace_seconds + 8
         self.secrets = secrets
+        self.gpu_settings = gpu_settings or GpuSettings()
         self._attempts: dict[str, CliExecution] = {}
+
+    async def _sample_during_execution(self, gpu_uuid: str, stop: asyncio.Event) -> list[dict[str, int | None]]:
+        samples: list[dict[str, int | None]] = []
+        while not stop.is_set() and len(samples) < 7200:
+            snapshot = await self.monitor.snapshot(fresh=True)
+            device = next((item for item in snapshot.devices if item.uuid == gpu_uuid), None)
+            if device is not None:
+                samples.append({
+                    "used_bytes": device.used_bytes,
+                    "free_bytes": device.free_bytes,
+                    "utilization_percent": device.utilization_percent,
+                })
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=0.5)
+            except TimeoutError:
+                pass
+        return samples
 
     def capabilities(self) -> dict[str, Any]:
         return {"mode": "cli", "requires_gpu": True, "supports_cancellation": True}
@@ -105,14 +128,35 @@ class TelaCliEngine:
         for directory in ("output", "logs"):
             (context.working_directory / directory).mkdir(mode=0o700, exist_ok=True)
 
-    async def _device_idle(self, gpu_uuid: str, *, after: datetime | None = None) -> bool:
+    async def _device_idle(
+        self, gpu_uuid: str, *, after: datetime | None = None, minimum_free_vram_mb: int = 0,
+    ) -> bool:
         snapshot = await self.monitor.snapshot(fresh=True)
         if not snapshot.nvml_available:
             return False
         age = (datetime.now(UTC) - snapshot.collected_at).total_seconds()
         if not 0 <= age <= 5 or (after is not None and snapshot.collected_at < after):
             return False
-        return any(device.uuid == gpu_uuid and device.processes == () for device in snapshot.devices)
+        return any(
+            device.uuid == gpu_uuid and device.processes == () and device.free_bytes is not None
+            and device.free_bytes >= minimum_free_vram_mb * 1024 * 1024
+            for device in snapshot.devices
+        )
+
+    def required_vram_mb(self, model_config: dict[str, Any], device: GpuDevice | None = None) -> int:
+        configured = model_config.get("required_vram_mb")
+        if isinstance(configured, int):
+            return configured
+        profile = model_config.get("settings")
+        budget = profile.get("vram_budget", "auto") if isinstance(profile, dict) else model_config.get("vram_budget", "auto")
+        if budget != "auto":
+            return parse_vram_budget_mb(budget) or 0
+        if device is None:
+            return 0
+        suggestion = suggest_vram_budget(
+            device.total_bytes, device.free_bytes, minimum_reserve_mb=self.gpu_settings.min_free_vram_mb,
+        )
+        return suggestion.budget_mb or 0
 
     def executor_for(self, context: ExecutionContext) -> CliExecutor:
         return self.executor
@@ -126,8 +170,16 @@ class TelaCliEngine:
         command = self.builder.build(context.job_type, context)
         self.verify_command(context, command)
         logs = contained(context.working_directory, context.working_directory / "logs")
-        if not await self._device_idle(context.gpu_uuid):
-            raise EngineExecutionError("TELA_GPU_BUSY", "The allocated GPU is occupied or its state is unknown")
+        budget_sample = await self.monitor.snapshot(fresh=True)
+        selected_device = next((device for device in budget_sample.devices if device.uuid == context.gpu_uuid), None)
+        minimum_free_mb = self.gpu_settings.min_free_vram_mb + self.required_vram_mb(
+            context.model_config, selected_device,
+        )
+        if not await self._device_idle(context.gpu_uuid, minimum_free_vram_mb=minimum_free_mb):
+            raise EngineExecutionError(
+                "TELA_GPU_BUSY",
+                "The allocated GPU is occupied, its state is unknown, or free VRAM is below the configured budget",
+            )
         await context.verify_execution()
         if context.cancel_event.is_set():
             raise ExecutionCancelled
@@ -147,8 +199,31 @@ class TelaCliEngine:
             ),
         )
         self._attempts[context.attempt_id] = execution
-        result = await execution.wait()
-        await self._record(context, result)
+        stop_sampling = asyncio.Event()
+        sampler = asyncio.create_task(self._sample_during_execution(context.gpu_uuid, stop_sampling))
+        try:
+            result = await execution.wait()
+        except BaseException:
+            stop_sampling.set()
+            await sampler
+            raise
+        stop_sampling.set()
+        samples = await sampler
+        used_values = [sample["used_bytes"] for sample in samples if sample["used_bytes"] is not None]
+        utilization_values = [sample["utilization_percent"] for sample in samples
+                              if sample["utilization_percent"] is not None]
+        rate = self.gpu_settings.rental_hourly_rate
+        estimate = None
+        if rate is not None:
+            estimate = str((rate * Decimal(str(result.duration_seconds)) / Decimal(3600)).quantize(Decimal("0.0001")))
+        performance = {
+            "gpu_used_bytes_sampled_peak": max(used_values, default=None),
+            "gpu_utilization_peak_percent": max(utilization_values, default=None),
+            "gpu_samples": len(samples), "estimated_gpu_cost": estimate,
+            "cost_currency": self.gpu_settings.rental_currency if estimate is not None else None,
+            "rental_hourly_rate": str(rate) if rate is not None else None,
+        }
+        await self._record(context, result, performance)
         if result.error_code:
             raise EngineExecutionError(result.error_code, result.error_message or "Tela execution failed")
         if result.cancel_requested or context.cancel_event.is_set():
@@ -167,6 +242,9 @@ class TelaCliEngine:
             except (EngineExecutionError, OSError, ValueError) as exc:
                 raise EngineExecutionError("TELA_OUTPUT_INVALID", "Expected Tela output is not a valid staged file") from exc
             output.append(verified)
+        model_settings = context.model_config.get("settings")
+        budget = model_settings.get("vram_budget") if isinstance(model_settings, dict) else context.model_config.get("vram_budget")
+        quantization = model_settings.get("quant") if isinstance(model_settings, dict) else context.model_config.get("quant")
         return EngineResult(output, {
             "executor": self.name,
             "exit_code": result.exit_code,
@@ -177,6 +255,11 @@ class TelaCliEngine:
             "duration_seconds": result.duration_seconds, "startup_seconds": result.startup_seconds,
             "lease_id": context.gpu_lease_id,
             "log_truncated": result.log_truncated,
+            "quantization": quantization,
+            "vram_budget": budget,
+            "performance": {
+                **performance,
+            },
         })
 
     async def cancel(self, context: ExecutionContext) -> None:
@@ -210,8 +293,10 @@ class TelaCliEngine:
         return context.gpu_release_confirmed
 
     @staticmethod
-    async def _record(context: ExecutionContext, result: CliResult) -> None:
+    async def _record(
+        context: ExecutionContext, result: CliResult, performance: dict[str, Any] | None = None,
+    ) -> None:
         try:
-            await asyncio.to_thread(record_execution, context, result)
+            await asyncio.to_thread(record_execution, context, result, performance)
         except (OSError, EngineExecutionError):
             logger.warning("Could not record Tela execution for attempt %s", context.attempt_id)

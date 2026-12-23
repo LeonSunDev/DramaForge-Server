@@ -28,7 +28,8 @@ class SimulatedMonitor:
 
 
 def simulated_device(uuid: str = "GPU-a", index: int = 0, vram_mb: int = 4096) -> GpuDevice:
-    return GpuDevice(id=index, uuid=uuid, name="Test GPU", free_bytes=vram_mb * MIB, processes=())
+    return GpuDevice(id=index, uuid=uuid, name="Test GPU", total_bytes=vram_mb * MIB,
+                     free_bytes=vram_mb * MIB, processes=())
 
 
 async def waiting_claim(service: JobService, worker: str) -> JobClaim:

@@ -5,6 +5,7 @@ import yaml
 from pydantic import ValidationError
 
 from app.config.settings import load_settings
+from app.engines.tela.models.catalog import load_model_profiles, quantization_weight_errors
 from app.engines.tela.models.h3_image import SEED_MAX, H3ImageModel, ImageRequest, load_h3_models
 
 
@@ -55,6 +56,38 @@ def test_duplicate_model_ids_are_rejected(tmp_path) -> None:
     config.write_text(yaml.safe_dump({"models": [model_data(tmp_path)] * 2}))
     with pytest.raises(ValueError, match="unique"):
         load_h3_models(config)
+
+
+def test_quantization_presets_require_matching_local_weight_layouts(tmp_path: Path) -> None:
+    int4 = H3ImageModel.model_validate({
+        **model_data(tmp_path),
+        "checkpoint": str(tmp_path / "minimax_h3_image_int4.safetensors"),
+        "text_encoder": str(tmp_path / "qwen3vl_32b_minimax_h3_int4.safetensors"),
+        "settings": {"quant": {"dit": "w4a8", "text": "int4"}, "vram_budget": "6gib"},
+    })
+    assert quantization_weight_errors(int4) == []
+    mismatch = H3ImageModel.model_validate({
+        **model_data(tmp_path),
+        "checkpoint": str(tmp_path / "minimax_h3_image_pruned_int8_convrot.safetensors"),
+        "text_encoder": str(tmp_path / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"),
+        "settings": {"quant": {"dit": "w4a8", "text": "int4"}},
+    })
+    assert quantization_weight_errors(mismatch) == ["dit", "text"]
+
+
+def test_spill_directory_must_be_absolute(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="absolute"):
+        H3ImageModel.model_validate({**model_data(tmp_path), "settings": {"spill_dir": "relative/spill"}})
+
+
+def test_low_vram_int4_examples_are_disabled_and_valid() -> None:
+    models = load_model_profiles(Path("configs/models.low-vram.example.yaml"))
+    assert set(models) == {"h3-image-int4-low-vram", "h3-fl2va-int4-low-vram"}
+    assert all(not model.enabled and model.verification is None for model in models.values())
+    image = models["h3-image-int4-low-vram"]
+    assert isinstance(image, H3ImageModel)
+    assert image.settings.quant.model_dump() == {"dit": "w4a8", "text": "int4"}
+    assert image.settings.vram_budget == "10gib"
 
 
 def test_resolve_effective_parameters_preserves_literal_prompt_and_generates_seed(tmp_path) -> None:

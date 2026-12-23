@@ -90,10 +90,11 @@ def tool_version(binary: str) -> str | None:
 def flag_matrix(observed: set[str]) -> dict[str, dict[str, bool]]:
     flags = H3_FLAGS | VIDEO_FLAGS | {
         "--device", "--ref", "--first-frame", "--last-frame", "--steps", "--knots", "--prompt-neg",
-        "--shots", "--guides",
+        "--shots", "--guides", "--ram-budget", "--spill-dir",
     }
     return {
-        flag: {"observed": flag in observed, "required_by_some_adapter": flag not in {"--device", "--shots", "--guides"}}
+        flag: {"observed": flag in observed,
+               "required_by_some_adapter": flag not in {"--device", "--shots", "--guides", "--ram-budget", "--spill-dir"}}
         for flag in sorted(flags)
     }
 
@@ -123,17 +124,23 @@ async def diagnostic_report(config: Settings, monitor: GpuMonitor) -> dict[str, 
     for model in models.values():
         files = await asyncio.to_thread(model_dependencies, config.tela, model)
         if isinstance(model, H3ImageModel):
+            optional_flags = ({"--ram-budget"} if model.settings.ram_budget != "auto" else set()) | (
+                {"--spill-dir"} if model.settings.spill_dir is not None else set()
+            )
             flags = {
-                "text_to_image": sorted(H3_FLAGS - observed),
-                "image_to_image": sorted((H3_FLAGS | {"--ref"}) - observed),
-                "multi_reference_image": sorted((H3_FLAGS | {"--ref"}) - observed),
+                "text_to_image": sorted((H3_FLAGS | optional_flags) - observed),
+                "image_to_image": sorted((H3_FLAGS | {"--ref"} | optional_flags) - observed),
+                "multi_reference_image": sorted((H3_FLAGS | {"--ref"} | optional_flags) - observed),
             }
         else:
+            optional_flags = ({"--ram-budget"} if model.ram_budget != "auto" else set()) | (
+                {"--spill-dir"} if model.spill_dir is not None else set()
+            )
             flags = {
-                mode: sorted(model.flags(VideoCase(
+                mode: sorted((model.flags(VideoCase(
                     mode=mode, audio_mode=model.defaults.audio_mode,
                     image_references=int(mode == "reference_to_video"),
-                )) - observed) for mode in model.modes
+                )) | optional_flags) - observed) for mode in model.modes
             }
         model_rows.append({
             "model_id": model.id, "family": model.family, "enabled": model.enabled,

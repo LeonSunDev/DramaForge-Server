@@ -55,3 +55,6 @@ gpu:
   monitor_interval_seconds: 2
   # Defaults to storage.root/runtime/gpu-locks.
   lock_directory: null
+  # Optional operator-entered rental rate for measured per-task cost estimates.
+  rental_hourly_rate: null
+  rental_currency: USD

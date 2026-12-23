@@ -24,6 +24,7 @@ from app.engines.tela.models.h3_image import (
     H3Parameters,
     h3_operations,
     profile_fingerprint,
+    weight_layout_for_quantization,
 )
 from app.engines.tela.models.h3_video import (
     AUDIO_VAE,
@@ -36,6 +37,7 @@ from app.engines.tela.models.h3_video import (
     VideoParameters,
     video_operations,
 )
+from app.gpu.budgets import parse_vram_budget_mb
 from app.gpu.manager import GpuManager
 from app.gpu.resources import ResourceRequest
 from app.media.video_output import VideoOutput
@@ -82,6 +84,40 @@ def model_dependencies(config: TelaSettings, model: ModelProfile) -> dict[str, P
             except EngineExecutionError:
                 continue
     return checked
+
+
+def quantization_weight_errors(model: ModelProfile) -> list[str]:
+    """Require the selected checkpoint filenames to identify the configured upstream layout."""
+    expected: dict[str, str]
+    if isinstance(model, H3ImageModel):
+        paths = {"dit": model.checkpoint, "text": model.text_encoder}
+        expected = {"dit": model.settings.quant.dit, "text": model.settings.quant.text}
+    else:
+        paths = {"dit": model.checkpoint, "text": model.text_encoder, "video_vae": model.video_vae,
+                 "audio_vae": model.audio_vae}
+        expected = {
+            "dit": model.quant.dit, "text": model.quant.text,
+            "video_vae": model.quant.video_vae_encoder, "audio_vae": model.quant.audio_vae,
+        }
+
+    def matches(path: str | None, value: str) -> bool:
+        if path is None:
+            return False
+        name = Path(path).name.casefold().replace("-", "_")
+        if value == "w4a8" or value == "int4":
+            return "int4" in name or "w4a8" in name
+        if value == "int8":
+            return "int8" in name and ("convrot" in name or name.endswith("int8.safetensors"))
+        if value == "fp32":
+            return "fp32" in name
+        return False
+
+    return [name for name, value in expected.items() if not matches(paths[name], value)]
+
+
+def quantization_layout(model: ModelProfile) -> str:
+    quant = model.settings.quant if isinstance(model, H3ImageModel) else model.quant
+    return weight_layout_for_quantization(quant.dit, quant.text)
 
 
 FileIdentity = tuple[int, int, int, int, int]
@@ -172,7 +208,15 @@ class H3Catalog:
             return replace(status, reason="TELA_NOT_INSTALLED")
         if not weights:
             return replace(status, reason="TELA_WEIGHTS_UNAVAILABLE")
-        if verification is None or (verification.profile_sha256 and verification.profile_sha256 != profile_fingerprint(model)):
+        if (
+            verification is None or verification.profile_sha256 is None or verification.vram_budget is None
+            or verification.quantization is None or verification.profile_sha256 != profile_fingerprint(model)
+            or verification.vram_budget != (model.settings.vram_budget if isinstance(model, H3ImageModel)
+                                            else model.vram_budget)
+            or verification.quantization != (model.settings.quant.model_dump() if isinstance(model, H3ImageModel)
+                                             else model.quant.model_dump())
+            or verification.weight_layout != quantization_layout(model)
+        ):
             return replace(status, reason="TELA_CAPABILITY_UNVERIFIED")
         async with self._checks:
             try:
@@ -192,6 +236,14 @@ class H3Catalog:
                 if report["version"] != verification.cli_version or not report["probes"].get("render_help", {}).get("ok"):
                     return replace(status, reason="TELA_CLI_INCOMPATIBLE")
                 observed = set(report["render_flags_observed"])
+                ram_budget = model.settings.ram_budget if isinstance(model, H3ImageModel) else model.ram_budget
+                spill_dir = model.settings.spill_dir if isinstance(model, H3ImageModel) else model.spill_dir
+                required_budget_flags = ({"--ram-budget"} if ram_budget != "auto" else set()) | (
+                    {"--spill-dir"} if spill_dir is not None else set()
+                )
+                missing_budget_flags = required_budget_flags - observed
+                if missing_budget_flags:
+                    return replace(status, reason="TELA_CLI_INCOMPATIBLE")
                 expected: tuple[str, ...] = (verification.checkpoint_sha256, verification.text_encoder_sha256)
                 if isinstance(model, H3VideoModel):
                     assert model.verification is not None
@@ -218,6 +270,8 @@ class H3Catalog:
                     return replace(status, reason="TELA_GPU_UNAVAILABLE")
                 if not await asyncio.to_thread(self._fingerprints_match, weights, expected):
                     return replace(status, reason="TELA_WEIGHT_FINGERPRINT_MISMATCH")
+                if quantization_weight_errors(model):
+                    return replace(status, reason="TELA_QUANTIZATION_WEIGHT_MISMATCH")
             except OSError:
                 return replace(status, reason="TELA_INSTALLATION_UNAVAILABLE")
         return replace(status, reason=None, inference_verified=True)
@@ -244,6 +298,8 @@ class H3Catalog:
                              "duration_rounding": "up", "output_duration_tolerance_seconds": 1 / FPS + 0.001},
                 "preset": {"id": model.preset, "shift": shift, "knots": knots},
                 "quantization": model.quant.model_dump(),
+                "vram_budget": model.vram_budget, "ram_budget": model.ram_budget,
+                "spill_dir_configured": model.spill_dir is not None,
                 "availability": "available" if state.available else "unavailable", "reason": state.reason,
                 "implemented": True, "documented": True, "cli_version_target": "0.5.24",
                 "cli_present": state.cli_present, "weights_present": state.weights_present,
@@ -280,6 +336,8 @@ class H3Catalog:
                 "reference_asset_ids": {"max_items": limits.max_references, "ordered": True},
             },
             "quantization": model.settings.quant.model_dump(),
+            "vram_budget": model.settings.vram_budget, "ram_budget": model.settings.ram_budget,
+            "spill_dir_configured": model.settings.spill_dir is not None,
             "availability": "available" if state.available else "unavailable",
             "reason": state.reason,
             "implemented": True, "documented": True, "cli_version_target": "0.5.24",
@@ -298,7 +356,7 @@ class H3Engine(TelaCliEngine):
             catalog.config, catalog.gpu.monitor,
             {**h3_operations(catalog.config), **video_operations(catalog.config)},
             {model.id: Path(model.checkpoint) for model in catalog.models.values() if model.enabled or include_disabled},
-            secrets=catalog.secrets,
+            secrets=catalog.secrets, gpu_settings=catalog.gpu.config,
         )
         self.catalog = catalog
         self.video_executor = CliExecutor(
@@ -315,7 +373,17 @@ class H3Engine(TelaCliEngine):
         return self.runner_timeout_seconds
 
     def resource_request(self, model_config: dict[str, Any]) -> ResourceRequest:
-        request = super().resource_request(model_config)
+        required_vram_mb = model_config.get("required_vram_mb")
+        if isinstance(model_config.get("settings"), dict):
+            budget = model_config["settings"].get("vram_budget", "auto")
+        else:
+            budget = model_config.get("vram_budget", "auto")
+        if required_vram_mb is None and budget != "auto":
+            required_vram_mb = parse_vram_budget_mb(budget)
+        request = ResourceRequest(
+            requires_gpu=True, exclusive_gpu=True, resource_type="tela_cli",
+            required_vram_mb=required_vram_mb, use_recommended_vram_budget=budget == "auto",
+        )
         verification = model_config.get("verification")
         if isinstance(verification, dict):
             request = request.model_copy(update={"preferred_gpu_uuid": verification.get("gpu_uuid")})

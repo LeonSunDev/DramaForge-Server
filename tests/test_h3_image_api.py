@@ -15,6 +15,7 @@ from PIL import Image
 
 from app import main
 from app.config.settings import GpuSettings, TelaSettings, settings
+from app.engines.tela.models.h3_image import H3ImageModel, profile_fingerprint
 from app.gpu.monitor import GpuProcess
 from tests.test_gpu_leases import SimulatedMonitor, simulated_device
 from tests.test_job_scheduler import AUTH, wait_job
@@ -26,7 +27,7 @@ BODY = {"model_id": "h3-image-test", "prompt": "一张静物画", "width": 256, 
 # This fixture enumerates documented flags independently of the production allowlist.
 RENDER_HELP = (
     "--models --checkpoint --text-encoder --quant --vram-budget --lora --image-vae "
-    "--frames --size --steps --seed --cfg --sampler --preview --offline --metadata "
+    "--frames --size --steps --seed --cfg --sampler --preview --offline --metadata --ram-budget --spill-dir "
     "--prompt --prompt-neg --ref -o"
 )
 
@@ -110,7 +111,8 @@ def image_service(
         ))
         root = tmp_path / "weights"
         (root / "vae").mkdir(parents=True)
-        checkpoint, encoder = root / "checkpoint.safetensors", root / "text.safetensors"
+        checkpoint = root / "minimax_h3_image_pruned_int8_convrot.safetensors"
+        encoder = root / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
         vae = root / "vae" / "minimax_h3_image_vae_fp16.safetensors"
         for file in (checkpoint, encoder, vae):
             file.write_bytes(f"test fixture for {file.name}".encode())
@@ -118,6 +120,8 @@ def image_service(
         trace = tmp_path / "renders.jsonl"
         release = tmp_path / "finish-render"
         help_text = RENDER_HELP.replace("--ref", "") if condition == "missing_ref_flag" else RENDER_HELP
+        if condition == "missing_spill_flag":
+            help_text = help_text.replace("--spill-dir", "")
         version = "tela v0.5.23" if condition == "wrong_version" else "tela v0.5.24"
         executable.write_text(
             f"#!{sys.executable}\nTRACE = {str(trace)!r}\nRELEASE = {str(release)!r}\n"
@@ -128,20 +132,31 @@ def image_service(
         def digest(file: Path) -> str:
             return hashlib.sha256(file.read_bytes()).hexdigest()
 
+        model = {
+            "id": BODY["model_id"], "name": "H3 Image integration fixture", "enabled": condition != "disabled",
+            "checkpoint": str(checkpoint), "text_encoder": str(encoder),
+            "settings": {"image_vae_path": str(vae), "vram_budget": "1gib"},
+        }
+        if condition in {"low_vram", "missing_spill_flag"}:
+            model["settings"].update(ram_budget="8gib", spill_dir=str(tmp_path / "spill"))
+        profile = H3ImageModel.model_validate(model)
         verification = {
             "cli_version": "0.5.24", "cli_sha256": digest(executable),
             "checkpoint_sha256": digest(checkpoint), "text_encoder_sha256": digest(encoder),
             "image_vae_sha256": digest(vae), "weight_layout": "int8-convrot", "gpu_uuid": "GPU-a",
+            "profile_sha256": profile_fingerprint(profile), "vram_budget": profile.settings.vram_budget,
+            "quantization": profile.settings.quant.model_dump(),
             "tasks": ["text_to_image", "image_to_image", "multi_reference_image"], "negative_prompt": True,
         }
+        if condition == "legacy_verification":
+            verification.pop("profile_sha256")
+            verification.pop("vram_budget")
+            verification.pop("quantization")
+        if condition == "budget_changed":
+            model["settings"]["vram_budget"] = "2gib"
         if condition == "text_only":
             verification.update(tasks=["text_to_image"], negative_prompt=False)
-        model = {
-            "id": BODY["model_id"], "name": "H3 Image integration fixture", "enabled": condition != "disabled",
-            "checkpoint": str(checkpoint), "text_encoder": str(encoder),
-            "settings": {"image_vae_path": str(vae)},
-            "verification": None if condition == "unverified" else verification,
-        }
+        model["verification"] = None if condition == "unverified" else verification
         if condition == "missing_cli":
             executable.unlink()
         if condition == "changed_cli":
@@ -221,13 +236,17 @@ def test_image_cli_mapping_gpu_lease_prompt_and_download(image_service, tmp_path
         for flag, value in {
             "--frames": "1", "--steps": "7", "--lora": "none", "--seed": "42", "--cfg": "2.0",
             "--sampler": "euler", "--preview": "off", "--metadata": "none", "--image-vae": "auto",
-            "--vram-budget": "20gb",
+            "--vram-budget": "1gib",
         }.items():
             assert args[args.index(flag) + 1] == value
         assert [args[i + 1] for i, arg in enumerate(args) if arg == "--quant"] == ["dit=int8", "text=int8"]
         assert "--offline" in args and "--ref" not in args
-        assert args[args.index("--checkpoint") + 1] == str(tmp_path / "weights" / "checkpoint.safetensors")
-        assert args[args.index("--text-encoder") + 1] == str(tmp_path / "weights" / "text.safetensors")
+        assert args[args.index("--checkpoint") + 1] == str(
+            tmp_path / "weights" / "minimax_h3_image_pruned_int8_convrot.safetensors"
+        )
+        assert args[args.index("--text-encoder") + 1] == str(
+            tmp_path / "weights" / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        )
         attempt, = client.get(f"/v1/jobs/{job_id}/attempts", headers=AUTH).json()["data"]
         lease, = client.get("/v1/gpu/leases", headers=AUTH).json()["data"]
         assert lease["lease_id"] == attempt["result_metadata"]["lease_id"]
@@ -240,6 +259,23 @@ def test_image_cli_mapping_gpu_lease_prompt_and_download(image_service, tmp_path
         asset = client.get(f"/v1/assets/{job['output_asset_id']}", headers=AUTH).json()
         assert asset["sha256"] == hashlib.sha256(output.content).hexdigest()
         assert asset["metadata"]["width"] == 256 and asset["metadata"]["frame_count"] == 1
+
+
+def test_low_vram_parameters_are_passed_only_when_configured(image_service, tmp_path: Path) -> None:
+    with image_service(condition="low_vram") as client:
+        job_id = submit(client)
+        assert wait_job(client, job_id, {"completed", "failed"})["status"] == "completed"
+    args = traces(tmp_path)[0]["argv"]
+    assert args[args.index("--vram-budget") + 1] == "1gib"
+    assert args[args.index("--ram-budget") + 1] == "8gib"
+    assert args[args.index("--spill-dir") + 1] == str(tmp_path / "spill")
+
+
+def test_configured_low_vram_flags_must_be_in_actual_cli_help(image_service) -> None:
+    with image_service(condition="missing_spill_flag") as client:
+        response = client.post(ENDPOINT, headers=AUTH, json=BODY)
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "TELA_CLI_INCOMPATIBLE"
 
 
 def test_single_and_multi_reference_order_protection_and_seed_replay(image_service, tmp_path: Path) -> None:
@@ -281,6 +317,8 @@ def test_single_and_multi_reference_order_protection_and_seed_replay(image_servi
     ("vae_precedence", "TELA_WEIGHTS_UNAVAILABLE", 409),
     ("wrong_version", "TELA_CLI_INCOMPATIBLE", 409),
     ("missing_ref_flag", "TELA_CLI_INCOMPATIBLE", 409),
+    ("legacy_verification", "TELA_CAPABILITY_UNVERIFIED", 409),
+    ("budget_changed", "TELA_CAPABILITY_UNVERIFIED", 409),
     ("changed_cli", "TELA_CLI_FINGERPRINT_MISMATCH", 409),
     ("changed_weight", "TELA_WEIGHT_FINGERPRINT_MISMATCH", 409),
     ("no_gpu", "TELA_GPU_UNAVAILABLE", 503),
@@ -375,7 +413,7 @@ def test_recheck_weights_after_queued_job_acquires_gpu(image_service, tmp_path) 
         monitor.devices = (replace(simulated_device(), processes=(GpuProcess(pid=123, used_bytes=10),)),)
         job_id = submit(client)
         wait_job(client, job_id, {"waiting_gpu"})
-        (tmp_path / "weights" / "checkpoint.safetensors").write_bytes(b"changed while queued")
+        (tmp_path / "weights" / "minimax_h3_image_pruned_int8_convrot.safetensors").write_bytes(b"changed while queued")
         monitor.devices = (simulated_device(),)
         job = wait_job(client, job_id, {"failed", "completed"})
         assert job["status"] == "failed" and job["error_code"] == "TELA_WEIGHT_FINGERPRINT_MISMATCH", job

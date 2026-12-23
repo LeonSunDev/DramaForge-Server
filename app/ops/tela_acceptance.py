@@ -42,6 +42,8 @@ from app.engines.tela.models.catalog import (
     ModelProfile,
     load_model_profiles,
     model_dependencies,
+    quantization_layout,
+    quantization_weight_errors,
 )
 from app.engines.tela.models.h3_image import (
     H3ImageModel,
@@ -174,6 +176,8 @@ async def prepare_case(
         params = resolved.model_dump(exclude_none=True)
         task = video.mode
         inputs = await check_video_inputs(sessions, root, model, video, resolved)
+    if quantization_weight_errors(model):
+        raise EngineExecutionError("TELA_QUANTIZATION_WEIGHT_MISMATCH", "Weight files do not match configured quantization")
     return PreparedCase(model, task, params, inputs, await asyncio.to_thread(fingerprints, acceptance.catalog, model))
 
 
@@ -205,6 +209,7 @@ def summarize_performance(
               start <= sample["observed_at"] <= end]
     used = [sample["used_bytes"] for sample in during if sample["used_bytes"] is not None]
     utilization = [sample["utilization_percent"] for sample in during if sample["utilization_percent"] is not None]
+    engine_performance = result.get("performance", {})
     return {
         "queue_seconds": seconds(job.created_at, claimed),
         "gpu_wait_seconds": seconds(waiting, leased),
@@ -214,9 +219,13 @@ def summarize_performance(
         "media_validation_seconds": result.get("media_validation_seconds"),
         "asset_publication_seconds": result.get("asset_publication_seconds"),
         "job_seconds": seconds(job.created_at, job.finished_at),
-        "gpu_used_bytes_sampled_peak": max(used, default=None),
+        "gpu_used_bytes_sampled_peak": max(used, default=engine_performance.get("gpu_used_bytes_sampled_peak")),
         "gpu_utilization_percent_samples": utilization, "gpu_samples": during,
         "cli_pid_observed_on_selected_gpu": any(pid in (sample["pids"] or []) for sample in during) if pid is not None else False,
+        "estimated_gpu_cost": engine_performance.get("estimated_gpu_cost"),
+        "cost_currency": engine_performance.get("cost_currency"),
+        "rental_hourly_rate": engine_performance.get("rental_hourly_rate"),
+        "gpu_utilization_peak_percent": engine_performance.get("gpu_utilization_peak_percent"),
     }
 
 
@@ -237,8 +246,14 @@ async def gpu_sample(monitor: GpuMonitor, gpu_uuid: str) -> dict[str, Any]:
 
 def candidate(case: PreparedCase, gpu_uuid: str) -> dict[str, Any]:
     shape = parameter_case(case.task, len(case.inputs), case.parameters)
+    quant = case.model.settings.quant if isinstance(case.model, H3ImageModel) else case.model.quant
+    budget = case.model.settings.vram_budget if isinstance(case.model, H3ImageModel) else case.model.vram_budget
+    if budget == "auto":
+        raise ValueError("Hardware verification requires a fixed VRAM budget")
     base = {
-        **case.fingerprints, "cli_version": "0.5.24", "gpu_uuid": gpu_uuid, "weight_layout": "int8-convrot",
+        **case.fingerprints, "cli_version": "0.5.24", "gpu_uuid": gpu_uuid,
+        "weight_layout": quantization_layout(case.model), "vram_budget": budget,
+        "quantization": quant.model_dump(),
         "profile_sha256": profile_fingerprint(case.model), "parameter_cases": [fingerprint_json(shape)],
     }
     if isinstance(case.model, H3ImageModel):
@@ -318,7 +333,9 @@ async def execute_case(
     mapping_observed = perf["cli_pid_observed_on_selected_gpu"]
     if not simulated and case.expect == "completed":
         passed = passed and mapping_observed
-    candidate_ready = passed and validation and not simulated
+    budget = (prepared.model.settings.vram_budget if isinstance(prepared.model, H3ImageModel)
+              else prepared.model.vram_budget)
+    candidate_ready = passed and validation and not simulated and budget != "auto"
     command_flags = acceptance.verified_commands.pop(attempt.id, []) if attempt else []
     return {
         "job_id": job_id, "attempt_id": attempt.id if attempt else None,
@@ -326,6 +343,9 @@ async def execute_case(
         "parameter_case": parameter_case(prepared.task, len(prepared.inputs), prepared.parameters),
         "seed": prepared.parameters["seed"], "requested_duration_seconds": prepared.parameters.get("duration_seconds"),
         "requested_frames": prepared.parameters.get("requested_frames"),
+        "vram_budget": budget,
+        "quantization": (prepared.model.settings.quant if isinstance(prepared.model, H3ImageModel)
+                         else prepared.model.quant).model_dump(),
         "fingerprints": prepared.fingerprints, "expected_outcome": case.expect,
         "status": job.status, "error_code": job.error_code,
         "cli_flags": command_flags, "missing_cli_flags": sorted(set(command_flags) - acceptance.flags),
@@ -347,6 +367,10 @@ async def run_plan(
     report: dict[str, Any] = {
         "kind": "simulated_test" if simulated else "linux_tela_acceptance", "started_at": datetime.now(UTC),
         "gpu_uuid": gpu_uuid, "sample_interval_seconds": plan.sample_interval_seconds, "runs": [],
+        "cost_configuration": {
+            "rental_hourly_rate": str(config.gpu.rental_hourly_rate) if config.gpu.rental_hourly_rate is not None else None,
+            "currency": config.gpu.rental_currency if config.gpu.rental_hourly_rate is not None else None,
+        },
     }
     storage_lock = StorageLock(root)
     if not storage_lock.acquire():

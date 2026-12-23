@@ -1,6 +1,6 @@
 # Linux 单机部署
 
-服务以单实例、单 Uvicorn worker 模式运行。基础服务可在无 GPU 环境运行。Linux RTX 4090 实机验收按 [Phase 2 实机验收指南](phase2-acceptance.md)执行。
+服务以单实例、单 Uvicorn worker 模式运行。基础服务可在无 GPU 环境运行。GPU 实机验收按 [Phase 2 实机验收指南](phase2-acceptance.md)执行；RTX 3080 Ti 12 GB 和 RTX 4090 24 GB 都可作为目标，项目不强制要求某个显卡型号或 24 GB 显存。
 
 ## 一键安装
 
@@ -74,7 +74,23 @@ bash scripts/start.sh --background
 
 要获得一致的完整备份，停止服务及所有资产和数据库写入者，备份 SQLite、全部 `storage_root` 业务文件、自定义 YAML 和敏感的 `.env`，并分别保管权重和外部推理配置。恢复前同样停止所有写入者，先打包现场的数据库及其 WAL/SHM 文件，人工校验备份与媒体归档属于同一批次，再恢复数据库快照和媒体。不要将旧数据库的 WAL/SHM 与恢复后的快照混放。资产记录可能包含绝对文件路径，恢复优先使用相同的存储路径。用 `migrate.sh current` 和 `doctor.sh` 检查后再启动。受控孤立文件清理命令见 [媒体资产说明](media-assets.md)。
 
-## Linux RTX 4090 实机清单
+## 显存预算、低显存配置与实机验收
+
+安装摘要读取 NVML 的 GPU UUID、型号、CUDA compute capability、总显存、空闲显存和驱动版本，并读取系统总内存与可用内存。初始预算建议为 8 GB 显存→6 GiB、12 GB→10 GiB、16 GB→14 GiB、24 GB→20 GiB；其他规格按当前空闲显存扣除安全预留计算。候选值不是推理承诺，也不会强制要求 RTX 4090 或 24 GB。
+
+每个模型配置可设置 `vram_budget`、`ram_budget`、`spill_dir` 和 `quant`。例如 12 GB 卡可从 `vram_budget: 10gib` 起步，24 GB 卡可从 `vram_budget: 20gib` 起步；以实测任务为准。自定义预算会保留，并在 GPU 租约获取时和进程启动前复核 NVML 空闲显存。INT8 预设要求匹配 INT8/ConvRot 权重；INT4 预设使用 `dit: w4a8`、`text: int4`，要求对应 INT4 权重。DramaForge-Server 不下载 INT4 权重、不转换 INT8 权重。v0.5.24 的 `--vram-budget`、`--ram-budget` 和 `--spill-dir` 由[官方版本文档](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md)确认；实际 CLI 的 render help 也必须列出所配置的参数。
+
+所有模型仍默认 `enabled: false` 且 `verification: null`。启用前，执行器会检查实际 GPU UUID、CLI 版本及指纹、权重指纹、量化配置、显存预算和请求参数。不同 GPU UUID 或预算需要独立实机验收。租约仍独占一张 GPU；外部计算进程、显存不足或状态未知时，任务继续等待，不会启动推理。
+
+可在 `gpu.rental_hourly_rate` 和 `gpu.rental_currency` 中填写 GPU 租用单价。真实任务元数据和验收报告记录 CLI 运行时长、采样显存峰值、利用率和估算费用；不配置单价时费用显示为空。收集两张 GPU 的成功实机验收报告后运行：
+
+```bash
+bash scripts/compare-gpu-performance.sh rtx-3080-ti-acceptance.json rtx-4090-acceptance.json
+```
+
+脚本只比较相同模型、生成参数、权重指纹、量化方式及预算下的成功实测任务。性能数值来自报告中的任务计时和 NVML 采样，缺少采样或租用单价时会明确标为未测/未配置。
+
+## GPU 实机验收清单
 
 1. 运行 `nvidia-smi`，核对 GPU 型号、驱动及当前计算进程。
 2. 运行 `scripts/doctor.sh`。对照 NVML 和 `nvidia-smi` 的 UUID 与显存读数，允许采样时刻造成的空闲显存差异。

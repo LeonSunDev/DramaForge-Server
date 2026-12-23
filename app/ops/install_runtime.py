@@ -143,6 +143,7 @@ def summary(
     tela: Any,
 ) -> None:
     from app.engines.tela.command_builder import find_executable
+    from app.gpu.budgets import format_suggestion, suggest_vram_budget
     from app.ops.install_config import configuration_file
     from app.ops.service import Instance
 
@@ -161,11 +162,24 @@ def summary(
     gpu_lines = {
         f"GPU {device['id']}": (
             f"{device['name'] or 'Not Available'} / {device['uuid'] or 'Not Available'} / "
+            f"{device.get('architecture') or 'architecture unavailable'} / "
+            f"compute {device.get('compute_capability') or 'unavailable'} / "
             f"VRAM {capacity(device['free_bytes'])} free of {capacity(device['total_bytes'])} / "
             f"driver {device['driver_version'] or 'Not Available'}"
         )
         for device in report["gpu"]["devices"]
     } or {"GPU / driver": "Not Available"}
+    def budget_line(device: dict[str, Any]) -> str:
+        suggestion = suggest_vram_budget(
+            device.get("total_bytes"), device.get("free_bytes"),
+            minimum_reserve_mb=config.gpu.min_free_vram_mb,
+        )
+        return (
+            f"{format_suggestion(suggestion)} (reserve {suggestion.reserve_mb} MiB; initial suggestion; "
+            "free VRAM is rechecked before each task)"
+        )
+
+    budget_lines = {f"GPU {device['id']} VRAM budget": budget_line(device) for device in report["gpu"]["devices"]}
     lines = {
         "Installation status": "SUCCESS",
         "Project directory": str(Path.cwd()),
@@ -175,7 +189,9 @@ def summary(
         "FFmpeg": report["tools"]["ffmpeg"] or "Not Available",
         "ffprobe": report["tools"]["ffprobe"] or "Not Available",
         **gpu_lines,
-        "System RAM": capacity(host["memory_total_bytes"]),
+        **budget_lines,
+        "System RAM": f"{capacity(host['memory_available_bytes'])} available of {capacity(host['memory_total_bytes'])}",
+        "Low-VRAM setup": "Set a profile budget; INT4 needs matching local weights; no weights are downloaded.",
         "Disk available": f"{capacity(host['storage_free_bytes'])} of {capacity(host['storage_total_bytes'])}",
         "Storage filesystem": f"device {storage_device}" + (" (shared with /)" if system_volume else ""),
         "Tela Installation": tela.installation,

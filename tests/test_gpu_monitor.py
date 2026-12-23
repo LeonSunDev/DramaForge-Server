@@ -52,6 +52,9 @@ class FakeNvml:
     def nvmlDeviceGetName(self, _handle: int) -> str:
         return "Test GPU"
 
+    def nvmlDeviceGetCudaComputeCapability(self, _handle: int) -> tuple[int, int]:
+        return 8, 6
+
     def nvmlDeviceGetUtilizationRates(self, _handle: int) -> Any:
         return SimpleNamespace(gpu=25, memory=10)
 
@@ -80,6 +83,7 @@ def test_nvml_fields_and_unknown_values() -> None:
     assert (device.free_bytes, device.used_bytes) == (24 * 1024 * MIB - 4 * MIB, 4 * MIB)
     assert device.utilization_percent == 25 and device.memory_utilization_percent == 10
     assert device.temperature_c is None and snapshot.collected_at.tzinfo == UTC
+    assert (device.compute_capability, device.architecture) == ("8.6", "Ampere (SM 86)")
     assert device.processes is not None and device.processes[0].pid == 123
     assert device.processes[0].used_bytes is None
 
@@ -124,6 +128,22 @@ def test_vram_rechecks_stale_unknown_and_external_state(tmp_path: Path) -> None:
     assert manager.precheck(stale, gpu, demand) == "GPU_MONITOR_STALE"
     occupied = read_nvml(FakeNvml()).devices[0]
     assert manager.precheck(sample, replace(occupied, id=1), demand) == "GPU_EXTERNAL_COMPUTE_PROCESS"
+
+
+def test_custom_and_recommended_budgets_recheck_live_free_memory(tmp_path: Path) -> None:
+    config = GpuSettings(min_free_vram_mb=1024)
+    manager = GpuManager(config, NvmlMonitor(1), LeaseStore(async_sessionmaker(), 30), tmp_path)
+    now = datetime.now(UTC)
+    device = GpuDevice(id=0, uuid="GPU-a", total_bytes=12 * 1024 * MIB,
+                       free_bytes=11 * 1024 * MIB, processes=())
+    sample = GpuSnapshot(True, (device,), now)
+    recommended = ResourceRequest(requires_gpu=True, use_recommended_vram_budget=True)
+    assert manager.precheck(sample, device, recommended) is None
+    too_low = replace(device, free_bytes=8 * 1024 * MIB)
+    assert manager.precheck(GpuSnapshot(True, (too_low,), now), too_low, recommended) == "GPU_INSUFFICIENT_VRAM"
+    custom = ResourceRequest(requires_gpu=True, required_vram_mb=8 * 1024)
+    assert manager.precheck(sample, device, custom) is None
+    assert manager.precheck(GpuSnapshot(True, (too_low,), now), too_low, custom) == "GPU_INSUFFICIENT_VRAM"
 
 
 def test_gpu_yaml_and_environment_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

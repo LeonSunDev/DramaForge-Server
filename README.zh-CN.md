@@ -82,7 +82,7 @@ flowchart TD
 | MiniMax H3 Ref2VA INT8 · `h3-ref2va-int8` | 视频 | 单个或多个有序参考输入 | H3 Ref2VA / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
 | Ref2VA Pika 6-step · `h3-ref2va-pika-int8` | 视频 | 同 Ref2VA，使用 Pika LoRA 预设 | H3 Ref2VA / Tela CLI | 已实现 · 示例配置已在本地校验 | 待验收 |
 
-**已实现（Implemented）**指服务端适配器和预设已实现。**本地测试（Locally Tested）**涵盖配置校验和模拟 CLI、模拟 GPU 执行，可生成用于测试的 PNG 和 MP4。**实机验收（Hardware Verified）**需要在目标 Linux 环境运行真实推理并保存记录。所有配置均待 RTX 4090 验收。**计划中（Planned）**的功能见[开发路线](#开发路线)。
+**已实现（Implemented）**指服务端适配器和预设已实现。**本地测试（Locally Tested）**涵盖配置校验和模拟 CLI、模拟 GPU 执行，可生成用于测试的 PNG 和 MP4。**实机验收（Hardware Verified）**需要在目标 Linux 环境运行真实推理并保存记录。每个配置都必须按 GPU UUID、Tela 版本、权重指纹、量化方式及显存预算分别验收。RTX 3080 Ti 12 GB 和 RTX 4090 24 GB 均可作为目标，项目不强制要求其中任一型号。**计划中（Planned）**的功能见[开发路线](#开发路线)。
 
 ## 技术栈
 
@@ -98,7 +98,7 @@ flowchart TD
 | 环境 | 要求 |
 | --- | --- |
 | **本地开发** | macOS 或 Linux，带 `venv` 和 `pip` 的 Python 3.11+，Python 内置 SQLite 3.35+，PATH 中包含 FFmpeg 和 ffprobe。开发用 Mock 引擎可在 CPU 上运行，无需 Tela 或 GPU。 |
-| **GPU 推理** | Linux、目标 Tela 构建支持的 NVIDIA GPU 和驱动、NVML、Tela CLI（安装器可安装 v0.5.24）和本地模型权重。按实际模型和工作负载预留显存、系统内存及磁盘空间。当前适配器映射以 Tela **v0.5.24** 为参考，实机验收目标为 **RTX 4090 24 GB**。 |
+| **GPU 推理** | Linux、目标 Tela 构建支持的 NVIDIA GPU 和驱动、NVML、Tela CLI（安装器可安装 v0.5.24）和本地模型权重。按实际模型和工作负载预留显存、系统内存及磁盘空间。当前适配器映射以 Tela **v0.5.24** 为参考；RTX 3080 Ti 12 GB 与 RTX 4090 24 GB 都可验收。 |
 
 ## 快速开始
 
@@ -113,6 +113,8 @@ bash scripts/install.sh --gpu --start
 安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用兼容 CLI；找不到 Tela 时，会将官方固定版本 v0.5.24 安装到 `tools/tela/`，并把确认后的绝对路径保存到 `.env`。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载任何模型权重、启用未经实机验证的模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
 
 新建模型配置和 Tela 推理保持禁用，等待真实硬件验收。已有模型目录、`TELA_MODELS`、权重及软链接均会保留。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立兼容版本。`--tela-version VERSION` 指定版本，`--tela-install-dir PATH` 指定独立安装前缀。
+
+安装摘要会列出 GPU UUID、架构、总显存与空闲显存、驱动、系统内存和初始预算建议：8 GB 显存建议 6 GiB，12 GB 建议 10 GiB，16 GB 建议 14 GiB，24 GB 建议 20 GiB。其他显存规格按实际空闲显存并预留安全空间计算。这些数值仅供初始配置，不能替代推理验收。请在实机验收前为每个模型指定固定 `vram_budget`；独占 GPU 租约会在执行前复核空闲显存。模型可配置 Tela 的 `ram_budget` 与 `spill_dir`。INT8/INT4 预设要求权重类型匹配，服务不会下载 INT4 权重或转换 INT8 权重。Tela v0.5.24 官方[版本化 CLI 文档](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md)包含 `--vram-budget`、`--ram-budget`、`--spill-dir` 和 H3 INT4 量化说明。
 
 首次部署到已挂载且可写的数据盘时，可指定数据目录和模型根目录。`--start` 会验证托管实例的 `/health` 和 `/ready` 均可用。
 
@@ -168,7 +170,8 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 | --- | --- |
 | [`.env.example`](.env.example) | 环境变量模板，含 API Key 占位符、监听地址、数据库、存储、媒体工具、调度器及可选 GPU 和 Tela 设置。 |
 | [`configs/config.example.yaml`](configs/config.example.yaml) | 对应的 YAML 服务配置模板。可用环境变量覆盖 YAML 配置。 |
-| [`configs/models.example.yaml`](configs/models.example.yaml) | 部署者管理的模型 ID、本地权重、资源要求、预设、默认参数、限额及逐模型实机验收记录。 |
+| [`configs/models.example.yaml`](configs/models.example.yaml) | 部署者管理的模型 ID、本地权重、量化方式、显存/内存预算、spill 目录、预设、限额及逐模型实机验收记录。 |
+| [`configs/models.low-vram.example.yaml`](configs/models.low-vram.example.yaml) | 禁用状态的 INT4 图片/视频配置示例，包含匹配的本地权重路径及 10 GiB 初始预算。 |
 
 | 模块 | 设置及默认值 |
 | --- | --- |
@@ -176,10 +179,10 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 | 数据库和存储 | `DF_DATABASE_URL` 和 `DF_STORAGE_ROOT`。新安装默认在所选数据根下配置 SQLite 的绝对路径。使用可写路径，并将资产与临时文件放在同一本地文件系统。 |
 | 媒体 | `DF_FFMPEG_BINARY`、`DF_FFPROBE_BINARY`、上传和媒体限额，以及控制上传容量阈值的 `DF_MIN_FREE_BYTES`。 |
 | Tela CLI 和模型 | `DF_TELA__ENABLED`、`DF_TELA__EXECUTABLE`、`DF_TELA__MODEL_ROOT` 和 `DF_TELA__MODELS_FILE`。图片和视频推理超时分别由 `DF_TELA__EXECUTION_TIMEOUT_SECONDS` 和 `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS` 设置。 |
-| GPU | `gpu.allowed_devices`（UUID 或设备索引）、`gpu.min_free_vram_mb`、租约时间及可选锁目录。每张 GPU 使用一个独占租约。显存阈值用于调度策略。 |
+| GPU | `gpu.allowed_devices`（UUID 或设备索引）、`gpu.min_free_vram_mb`、租约时间及可选锁目录。`gpu.rental_hourly_rate` 与 `gpu.rental_currency` 可选，用于按实测运行时长估算任务费用。每张 GPU 使用一个独占租约，并在启动前复核空闲显存。 |
 | 任务调度 | `DF_JOB_MAX_ATTEMPTS`、`DF_JOB_EXECUTION_TIMEOUT_SECONDS`、`DF_SCHEDULER_POLL_INTERVAL_SECONDS` 和 `DF_SCHEDULER_SHUTDOWN_TIMEOUT_SECONDS`。 |
 
-Tela 和示例模型配置默认禁用。服务将验收记录与实际 CLI 版本、所需旗标、二进制及权重的 SHA256 指纹比对，并检查对应 GPU UUID 是否可由 NVML 识别且在允许列表内。验收报告还可将记录绑定到具体模型配置和生成参数。请查看模型卡中的图片 `available_tasks`、视频 `available_cases`，并使用实机验证范围内的请求参数。
+Tela 和示例模型配置默认禁用。验收记录绑定 GPU UUID、CLI 版本和指纹、权重指纹、量化方式、固定显存预算、模型配置及生成参数。更换 GPU 或预算后必须重新验收。验收程序记录真实任务耗时、显存及利用率；设置租用单价后可估算单任务成本。收集两张卡的成功验收报告后，运行 `bash scripts/compare-gpu-performance.sh 3080ti.json 4090.json` 对比真实图片或视频任务速度、采样显存峰值和成本；无数据项会明确显示未测或未配置，不会生成模拟基准值。请查看模型卡中的图片 `available_tasks`、视频 `available_cases`，并使用实机验证范围内的请求参数。
 
 ## API 接口
 
@@ -327,7 +330,7 @@ DramaForge-Server/
 - [x] H3 Image 适配器
 - [x] H3 Video 适配器
 - [x] 部署和运维工具
-- [ ] Linux RTX 4090 实机验收
+- [ ] 按 GPU UUID 和预算进行 Linux GPU 实机验收
 - [ ] 真实图片和视频生成基准测试
 - [ ] 视频人脸检测和跟踪
 - [ ] 时序人脸遮罩生成

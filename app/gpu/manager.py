@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.config.settings import GpuSettings
 from app.database import GpuLease
+from app.gpu.budgets import suggest_vram_budget
 from app.gpu.leases import LeaseOwner, LeaseStore
 from app.gpu.lock import GpuFileLock
 from app.gpu.monitor import GpuDevice, GpuMonitor, GpuSnapshot
@@ -65,7 +66,15 @@ class GpuManager:
             return "GPU_EXTERNAL_COMPUTE_PROCESS"
         if device.free_bytes is None:
             return "GPU_MEMORY_UNKNOWN"
-        if device.free_bytes < (self.config.min_free_vram_mb + (request.required_vram_mb or 0)) * MIB:
+        required_vram_mb = request.required_vram_mb
+        if required_vram_mb is None and request.use_recommended_vram_budget:
+            suggestion = suggest_vram_budget(
+                device.total_bytes, device.free_bytes, minimum_reserve_mb=self.config.min_free_vram_mb,
+            )
+            required_vram_mb = suggestion.budget_mb
+            if required_vram_mb is None:
+                return "GPU_INSUFFICIENT_VRAM"
+        if device.free_bytes < (self.config.min_free_vram_mb + (required_vram_mb or 0)) * MIB:
             return "GPU_INSUFFICIENT_VRAM"
         return None
 

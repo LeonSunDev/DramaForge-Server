@@ -12,7 +12,7 @@ from app.database import Job, configure_sqlite_engine
 from app.engines.base import EngineExecutionError
 from app.engines.tela.command_builder import model_file
 from app.engines.tela.models.catalog import load_model_profiles
-from app.engines.tela.models.h3_image import ImageVerification
+from app.engines.tela.models.h3_image import H3ImageModel, ImageVerification
 from app.ops.tela_acceptance import Plan, PreparedCase, candidate, run_plan, summarize_performance
 from app.ops.tela_diagnostics import diagnostic_report, write_report
 from app.storage.maintenance import StorageLock
@@ -53,12 +53,14 @@ else:
 def setup(tmp_path, *, missing_flag=None):
     root = tmp_path / "weights"
     (root / "vae").mkdir(parents=True)
-    files = [root / "checkpoint", root / "encoder", root / "vae" / "ostris_h3_image_vae_fp16.safetensors"]
+    files = [root / "minimax_h3_image_pruned_int8_convrot.safetensors",
+             root / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+             root / "vae" / "ostris_h3_image_vae_fp16.safetensors"]
     for file in files:
         file.write_text(f"simulated {file.name}")
     model = {
         "id": "local-image", "name": "Disabled test profile", "checkpoint": str(files[0]),
-        "text_encoder": str(files[1]), "settings": {"image_vae_path": str(files[2])},
+        "text_encoder": str(files[1]), "settings": {"image_vae_path": str(files[2]), "vram_budget": "1gib"},
     }
     config = tmp_path / "models.yaml"
     config.write_text(yaml.safe_dump({"models": [model]}))
@@ -83,7 +85,7 @@ def setup(tmp_path, *, missing_flag=None):
 @pytest.mark.asyncio
 async def test_read_only_doctor_redacts_and_reports_missing_dependencies(tmp_path):
     config = setup(tmp_path, missing_flag="--seed")
-    (config.tela.model_root / "encoder").unlink()
+    (config.tela.model_root / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors").unlink()
     result = await diagnostic_report(config, SimulatedMonitor(simulated_device()))
     assert result["host"]["sqlite"] and result["gpu"]["devices"][0]["uuid"] == "GPU-a"
     assert result["probes"]["doctor_help"]["ok"]
@@ -181,10 +183,26 @@ def test_candidate_scopes_parameters_without_storing_prompt(tmp_path):
     })
     record = candidate(case, "GPU-a")
     evidence = ImageVerification.model_validate(record)
+    assert evidence.vram_budget == "1gib" and evidence.quantization == {"dit": "int8", "text": "int8"}
     assert "private prompt" not in json.dumps(record)
     assert evidence.permits("text_to_image", 0, {**params, "seed": 42, "prompt": "another"})
     assert not evidence.permits("text_to_image", 0, {**params, "width": 512})
     assert not evidence.permits("image_to_image", 1, params)
+
+
+def test_verified_budget_change_leaves_profile_unverified(tmp_path):
+    config = setup(tmp_path)
+    model = load_model_profiles(config.tela.models_file)["local-image"]
+    case = PreparedCase(model, "text_to_image", {"width": 256, "height": 256, "seed": 21}, [], {
+        f"{name}_sha256": "1" * 64 for name in ("cli", "checkpoint", "text_encoder", "image_vae")
+    })
+    evidence = candidate(case, "GPU-a")
+    changed = model.model_dump(mode="json")
+    changed["settings"]["vram_budget"] = "2gib"
+    changed["verification"] = evidence
+    loaded = H3ImageModel.model_validate(changed)
+    assert loaded.verification is not None
+    assert loaded.verification.vram_budget != loaded.settings.vram_budget
 
 
 def test_performance_uses_actual_time_bounds_and_nullable_stages():
@@ -203,3 +221,17 @@ def test_performance_uses_actual_time_bounds_and_nullable_stages():
     assert perf["queue_seconds"] == perf["gpu_wait_seconds"] == 1
     assert perf["gpu_used_bytes_sampled_peak"] == 60 and perf["cli_pid_observed_on_selected_gpu"]
     assert perf["inference_seconds"] is None and perf["cli_startup_seconds"] is None
+
+
+def test_performance_records_operator_cost_estimate() -> None:
+    now = datetime.now(UTC)
+    job = Job(created_at=now, finished_at=now + timedelta(seconds=10))
+    perf = summarize_performance(
+        job, now, now, now, {}, {"performance": {
+            "estimated_gpu_cost": "0.0500", "cost_currency": "USD", "rental_hourly_rate": "18.0000",
+            "gpu_used_bytes_sampled_peak": 7 * 1024**3,
+        }}, [],
+    )
+    assert perf["estimated_gpu_cost"] == "0.0500"
+    assert perf["cost_currency"] == "USD"
+    assert perf["gpu_used_bytes_sampled_peak"] == 7 * 1024**3

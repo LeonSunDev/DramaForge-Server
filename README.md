@@ -82,7 +82,7 @@ These profiles are supplied in [`configs/models.example.yaml`](configs/models.ex
 | MiniMax H3 Ref2VA INT8 · `h3-ref2va-int8` | Video | Single or multiple ordered references | H3 Ref2VA / Tela CLI | Implemented · locally tested with simulated inference | Pending |
 | Ref2VA Pika 6-step · `h3-ref2va-pika-int8` | Video | Same Ref2VA mode with the Pika LoRA preset | H3 Ref2VA / Tela CLI | Implemented · example profile validated locally | Pending |
 
-**Implemented** refers to the server adapters and presets. **Locally tested** refers to configuration checks and simulated CLI/GPU execution that can produce fixture PNG and MP4 files. **Hardware verified** requires recorded real inference on the target Linux installation. The RTX 4090 validation is pending for every profile. **Planned** work is tracked in the [roadmap](#roadmap).
+**Implemented** refers to the server adapters and presets. **Locally tested** refers to configuration checks and simulated CLI/GPU execution that can produce fixture PNG and MP4 files. **Hardware verified** requires recorded real inference on the target Linux installation. Every profile remains pending until tested on its exact GPU UUID, Tela version, weight fingerprints, quantization, and VRAM budget. RTX 3080 Ti 12 GB and RTX 4090 24 GB are both supported targets; neither is a project-wide requirement. **Planned** work is tracked in the [roadmap](#roadmap).
 
 ## Technology Stack
 
@@ -98,7 +98,7 @@ These profiles are supplied in [`configs/models.example.yaml`](configs/models.ex
 | Environment | Requirements |
 | --- | --- |
 | **Local development** | macOS or Linux, Python 3.11+ with `venv` and `pip`, SQLite 3.35+ in Python, FFmpeg and ffprobe on PATH. The development Mock engine runs on CPU and requires neither Tela nor a GPU. |
-| **GPU inference** | Linux, an NVIDIA GPU and driver supported by the chosen Tela build, NVML, Tela CLI (the installer can add v0.5.24), and local model weights. Allow enough VRAM, system RAM, and disk for the selected model and workload. The current adapter mappings reference Tela **v0.5.24**. The hardware validation target is an **RTX 4090 with 24 GB VRAM**. |
+| **GPU inference** | Linux, an NVIDIA GPU and driver supported by the chosen Tela build, NVML, Tela CLI (the installer can add v0.5.24), and local model weights. Allow enough VRAM, system RAM, and disk for the selected model and workload. The current adapter mappings reference Tela **v0.5.24**. RTX 3080 Ti 12 GB and RTX 4090 24 GB are supported targets, subject to per-profile hardware acceptance. |
 
 ## Quick Start
 
@@ -113,6 +113,8 @@ bash scripts/install.sh --gpu --start
 The installer creates or reuses `.venv`, initializes missing configuration files and an API key, checks the NVIDIA driver and CUDA compatibility, installs Python dependencies, migrates SQLite, and saves a sanitized Tela diagnostic report under `runtime/diagnostics/`. On Linux x86_64 with a supported NVIDIA driver, `--gpu` reuses a compatible CLI or, when Tela is not found, installs the official pinned v0.5.24 CLI into `tools/tela/`. The confirmed absolute executable path is saved in `.env`. On macOS the GPU Tela download is skipped so CPU Mock development remains available. The installer does not install a driver or CUDA Toolkit, download any model weights, enable unverified models, or start `tela serve`. The default listener is `127.0.0.1:8766`.
 
 New model profiles and Tela inference remain disabled until real hardware verification. Existing model directories, `TELA_MODELS`, weights, and links are left in place. Use `--skip-tela` to install only the base service. `--check` probes the current environment without installing or changing configuration. `--install-tela` permits a separate compatible install when the detected CLI is incompatible. `--tela-version VERSION` selects a release, and `--tela-install-dir PATH` sets its isolated prefix.
+
+The installer reports GPU UUID, architecture, total and free VRAM, driver, host RAM, and an initial budget suggestion. Starting suggestions are 6 GiB for an 8 GiB card, 10 GiB for 12 GiB, 14 GiB for 16 GiB, and 20 GiB for 24 GiB. Other capacities use reported free VRAM with a reserve. These values are not inference validation. Set each model profile's `vram_budget` before hardware acceptance; exclusive GPU leases recheck live free memory before launch. Profiles can configure Tela's `ram_budget` and `spill_dir`. INT8 and INT4 presets require matching local weights; the server neither downloads INT4 weights nor converts INT8 weights. Tela v0.5.24 documents `--vram-budget`, `--ram-budget`, `--spill-dir`, and H3 INT4 quantization in its [tagged CLI reference](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md).
 
 For a fresh installation on a data volume that you already mounted and made writable, specify the storage and model roots. `--start` verifies that the managed service responds to both `/health` and `/ready`.
 
@@ -168,7 +170,8 @@ Process environment variables override `.env`, which overrides YAML. The service
 | --- | --- |
 | [`.env.example`](.env.example) | Environment template, including the API key placeholder, bind address, database, storage, media tools, scheduler, and optional GPU and Tela overrides. |
 | [`configs/config.example.yaml`](configs/config.example.yaml) | YAML template for the same service settings. Environment variables can override YAML sections. |
-| [`configs/models.example.yaml`](configs/models.example.yaml) | Operator-managed model IDs, local weights, resource requirements, presets, defaults, limits, and per-profile hardware verification. |
+| [`configs/models.example.yaml`](configs/models.example.yaml) | Operator-managed model IDs, local weights, quantization, VRAM/RAM budgets, spill directories, presets, limits, and per-profile hardware verification. |
+| [`configs/models.low-vram.example.yaml`](configs/models.low-vram.example.yaml) | Disabled INT4 image and video examples with matching local weight paths and a starting 10 GiB budget. |
 
 | Area | Settings and defaults |
 | --- | --- |
@@ -176,10 +179,10 @@ Process environment variables override `.env`, which overrides YAML. The service
 | Database and storage | `DF_DATABASE_URL` and `DF_STORAGE_ROOT`. A new install uses an absolute SQLite path under the selected storage root. Use writable paths and keep assets and temporary files on the same local filesystem. |
 | Media | `DF_FFMPEG_BINARY`, `DF_FFPROBE_BINARY`, upload and media limits, and `DF_MIN_FREE_BYTES` for the upload capacity threshold. |
 | Tela CLI and models | `DF_TELA__ENABLED`, `DF_TELA__EXECUTABLE`, `DF_TELA__MODEL_ROOT`, and `DF_TELA__MODELS_FILE`. Configure image and video execution timeouts separately with `DF_TELA__EXECUTION_TIMEOUT_SECONDS` and `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS`. |
-| GPU | `gpu.allowed_devices` (UUIDs or device indices), `gpu.min_free_vram_mb`, lease timing, and an optional lock directory. The scheduler uses one exclusive lease per GPU. VRAM thresholds are scheduling policy. |
+| GPU | `gpu.allowed_devices` (UUIDs or device indices), `gpu.min_free_vram_mb`, lease timing, and an optional lock directory. `gpu.rental_hourly_rate` and `gpu.rental_currency` are optional operator-provided values for measured task cost estimates. The scheduler uses one exclusive lease per GPU and rechecks free VRAM before launch. |
 | Scheduler | `DF_JOB_MAX_ATTEMPTS`, `DF_JOB_EXECUTION_TIMEOUT_SECONDS`, `DF_SCHEDULER_POLL_INTERVAL_SECONDS`, and `DF_SCHEDULER_SHUTDOWN_TIMEOUT_SECONDS`. |
 
-Tela and the example profiles start disabled. The service checks the operator's verification against the actual CLI version and required flags, SHA256 fingerprints of the binary and weights, and an allowed GPU UUID visible through NVML. Acceptance reports can bind verification to the profile and exact generation parameters. Check image `available_tasks` and video `available_cases` on the model cards, and submit requests within the verified parameter range.
+Tela and the example profiles start disabled. Verification binds the GPU UUID, CLI version and digest, weight fingerprints, quantization, fixed VRAM budget, profile, and tested generation parameters. A different GPU or budget needs new acceptance. The acceptance runner samples actual task time, GPU memory, and utilization; set a rental rate to estimate cost. Compare matching real RTX 3080 Ti and RTX 4090 acceptance reports with `bash scripts/compare-gpu-performance.sh 3080ti.json 4090.json`. The comparison prints only measurements present in successful reports. Check image `available_tasks` and video `available_cases` on the model cards, and submit requests within the verified parameter range.
 
 ## API Reference
 
@@ -327,7 +330,7 @@ For schema changes, point the configuration at a development database, generate 
 - [x] H3 Image adapter
 - [x] H3 Video adapters
 - [x] Deployment and operations tools
-- [ ] Linux RTX 4090 hardware validation
+- [ ] Linux GPU hardware validation by GPU UUID and budget
 - [ ] Real-world image and video generation benchmarks
 - [ ] Video face detection and tracking
 - [ ] Temporal face mask generation

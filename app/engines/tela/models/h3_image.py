@@ -117,16 +117,33 @@ class ImageDefaults(Schema):
 
 
 class ImageQuantization(Schema):
-    dit: Literal["int8"] = "int8"
-    text: Literal["int8"] = "int8"
+    dit: Literal["int8", "w4a8"] = "int8"
+    text: Literal["int8", "int4"] = "int8"
+
+
+def weight_layout_for_quantization(dit: str, text: str) -> str:
+    if dit == "int8" and text == "int8":
+        return "int8-convrot"
+    if dit == "w4a8" and text == "int4":
+        return "int4-w4a8"
+    return "mixed"
 
 
 class ImageSettings(Schema):
     quant: ImageQuantization = Field(default_factory=ImageQuantization)
-    vram_budget: str = Field(default="20gb", pattern=r"^(?:auto|[1-9][0-9]{0,4}(?:mb|mib|gb|gib))$")
+    vram_budget: str = Field(default="auto", pattern=r"^(?:auto|[1-9][0-9]{0,4}(?:mb|mib|gb|gib))$")
+    ram_budget: str = Field(default="auto", pattern=r"^(?:auto|[1-9][0-9]{0,5}(?:mb|mib|gb|gib))$")
+    spill_dir: str | None = None
     lora: Literal["none"] = "none"
     image_vae: Literal["auto"] = "auto"
     image_vae_path: str | None = None
+
+    @field_validator("spill_dir")
+    @classmethod
+    def absolute_spill_dir(cls, value: str | None) -> str | None:
+        if value is not None and (not Path(value).is_absolute() or "\x00" in value or "\n" in value):
+            raise ValueError("spill_dir must be an absolute local directory")
+        return value
 
 
 class ImageResources(Schema):
@@ -162,17 +179,12 @@ class Verification(Schema):
     cli_sha256: Digest
     checkpoint_sha256: Digest
     text_encoder_sha256: Digest
-    weight_layout: Literal["int8-convrot"]
+    weight_layout: Literal["int8-convrot", "int4-w4a8", "mixed"]
     gpu_uuid: str = Field(pattern=r"^GPU-[0-9a-fA-F-]{1,96}$")
-
     profile_sha256: Digest | None = None
+    vram_budget: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,4}(?:mb|mib|gb|gib)$")
+    quantization: dict[str, str] | None = None
     parameter_cases: list[Digest] = Field(default_factory=list, max_length=256)
-
-    @model_validator(mode="after")
-    def paired_evidence(self) -> Verification:
-        if (self.profile_sha256 is None) != (not self.parameter_cases):
-            raise ValueError("An exact acceptance profile requires both a profile fingerprint and parameter cases")
-        return self
 
     def permits(self, task: str, inputs: int, parameters: dict[str, Any]) -> bool:
         return not self.parameter_cases or fingerprint_json(parameter_case(task, inputs, parameters)) in self.parameter_cases
@@ -284,13 +296,18 @@ def h3_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             raise EngineExecutionError("TELA_PATH_INVALID", "Reference paths cannot contain Tela reference delimiters")
         args = [
             "render", "--models", str(config.model_root), "--checkpoint", str(checkpoint),
-            "--text-encoder", str(encoder), "--quant", "dit=int8", "--quant", "text=int8",
+            "--text-encoder", str(encoder), "--quant", f"dit={profile.settings.quant.dit}",
+            "--quant", f"text={profile.settings.quant.text}",
             "--vram-budget", profile.settings.vram_budget, "--lora", "none",
             "--image-vae", profile.settings.image_vae, "--frames", "1", "--size", f"{request.width}x{request.height}",
             "--steps", str(request.steps), "--seed", str(request.seed),
             "--cfg", str(request.cfg), "--sampler", request.sampler,
             "--preview", "off", "--offline", "--metadata", "none",
         ]
+        if profile.settings.ram_budget != "auto":
+            args.extend(("--ram-budget", profile.settings.ram_budget))
+        if profile.settings.spill_dir is not None:
+            args.extend(("--spill-dir", profile.settings.spill_dir))
         for reference in references:
             args.extend(("--ref", str(reference)))
         args.extend(("--prompt", write_prompt(context, "prompt.txt", request.prompt)))

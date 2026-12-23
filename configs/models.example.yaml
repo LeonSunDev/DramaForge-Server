@@ -1,4 +1,9 @@
 models:
+  # Starting suggestions by reported VRAM capacity: 8→6 GiB, 12→10 GiB,
+  # 16→14 GiB, 24→20 GiB. Other cards use free VRAM minus a reserve.
+  # They are initial budgets only; exact weights and settings still need real GPU acceptance.
+  # INT4 preset example: quant: {dit: w4a8, text: int4}; point at matching local INT4 weights.
+  # Tela weights are never downloaded or converted by this service.
   - id: h3-image-int8
     name: MiniMax H3 Image INT8
     engine: tela-cli
@@ -13,7 +18,9 @@ models:
       required_vram_mb: null
     settings:
       quant: {dit: int8, text: int8}
-      vram_budget: 20gb
+      vram_budget: auto
+      ram_budget: auto
+      spill_dir: null
       lora: none
       image_vae: auto
       # Pin the actual auto-selected file under <model_root>/vae after a real run.
@@ -45,7 +52,9 @@ models:
     lora: null
     preset: base
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
-    vram_budget: 20gb
+    vram_budget: auto
+    ram_budget: auto
+    spill_dir: null
     resources: {requires_gpu: true, exclusive_gpu: true, required_vram_mb: null}
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
@@ -65,7 +74,9 @@ models:
     lora: /model/loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors
     preset: lightx2v-8
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
-    vram_budget: 20gb
+    vram_budget: auto
+    ram_budget: auto
+    spill_dir: null
     resources: {requires_gpu: true, exclusive_gpu: true, required_vram_mb: null}
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
@@ -85,7 +96,9 @@ models:
     lora: null
     preset: base
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
-    vram_budget: 20gb
+    vram_budget: auto
+    ram_budget: auto
+    spill_dir: null
     resources: {requires_gpu: true, exclusive_gpu: true, required_vram_mb: null}
     modes: [reference_to_video]
     audio_modes: [generate, none]
@@ -105,7 +118,9 @@ models:
     lora: /model/loras/pika_h3_flex_ref2va_v1_bf16.safetensors
     preset: pika-6
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
-    vram_budget: 20gb
+    vram_budget: auto
+    ram_budget: auto
+    spill_dir: null
     resources: {requires_gpu: true, exclusive_gpu: true, required_vram_mb: null}
     modes: [reference_to_video]
     audio_modes: [generate, none]
