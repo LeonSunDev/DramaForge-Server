@@ -17,7 +17,7 @@ from app.engines.tela.capabilities import doctor
 from app.engines.tela.command_builder import find_executable
 from app.engines.tela.models.catalog import load_model_profiles, model_dependencies
 from app.engines.tela.models.h3_image import H3_FLAGS, H3ImageModel
-from app.engines.tela.models.h3_video import VIDEO_FLAGS, VideoCase
+from app.engines.tela.models.h3_video import KEYFRAMES, VIDEO_FLAGS, VideoCase
 from app.gpu.monitor import GpuMonitor
 
 
@@ -147,12 +147,20 @@ async def diagnostic_report(config: Settings, monitor: GpuMonitor) -> dict[str, 
             optional_flags = ({"--ram-budget"} if model.ram_budget != "auto" else set()) | (
                 {"--spill-dir"} if model.spill_dir is not None else set()
             )
-            flags = {
-                mode: sorted((model.flags(VideoCase(
+            flags = {}
+            for mode in model.modes:
+                base_case = VideoCase(
                     mode=mode, audio_mode=model.defaults.audio_mode,
                     image_references=int(mode == "reference_to_video"),
-                )) | optional_flags) - observed) for mode in model.modes
-            }
+                )
+                flags[mode] = sorted((model.flags(base_case) | optional_flags) - observed)
+                if any(KEYFRAMES[mode]) and (model.limits.max_image_references or model.limits.max_video_references):
+                    mixed_case = VideoCase(
+                        mode=mode, audio_mode=model.defaults.audio_mode,
+                        image_references=int(model.limits.max_image_references > 0),
+                        video_references=int(model.limits.max_image_references == 0),
+                    )
+                    flags[f"{mode}_with_references"] = sorted((model.flags(mixed_case) | optional_flags) - observed)
         model_rows.append({
             "model_id": model.id, "family": model.family, "enabled": model.enabled,
             "configured_quantization": (model.settings.quant if isinstance(model, H3ImageModel) else model.quant).model_dump(),

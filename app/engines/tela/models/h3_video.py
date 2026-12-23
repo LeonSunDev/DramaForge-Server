@@ -4,7 +4,7 @@ import math
 import secrets
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -50,15 +50,30 @@ class VideoCase(Schema):
     audio_mode: Audio
     image_references: int = Field(default=0, ge=0, le=16)
     video_references: int = Field(default=0, ge=0, le=16)
+    lora_ids: list[Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]] = Field(
+        default_factory=list, max_length=16
+    )
     negative_prompt: bool = False
 
     @model_validator(mode="after")
     def roles(self) -> VideoCase:
-        if (self.mode == "reference_to_video") != bool(self.image_references or self.video_references):
-            raise ValueError("Reference counts must match the selected generation mode")
+        has_references = bool(self.image_references or self.video_references)
+        if self.mode == "reference_to_video" and not has_references:
+            raise ValueError("Reference-to-video mode requires at least one reference")
+        if self.mode == "text_to_video" and has_references:
+            raise ValueError("Text-to-video mode cannot include reference inputs")
+        if len(set(self.lora_ids)) != len(self.lora_ids):
+            raise ValueError("LoRA IDs must be unique within a generation case")
         if self.audio_mode == "forced" and self.video_references:
             raise ValueError("External audio is supported without reference videos only")
         return self
+
+
+class VideoLoRA(Schema):
+    id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    name: str = Field(min_length=1, max_length=100)
+    path: str
+    strength: float = Field(default=1.0, gt=0, le=4, allow_inf_nan=False)
 
 
 class VideoRequest(Schema):
@@ -78,6 +93,9 @@ class VideoRequest(Schema):
     last_frame_asset_id: str | None = Field(default=None, min_length=1, max_length=128)
     reference_asset_ids: list[str] = Field(default_factory=list, max_length=16)
     reference_video_asset_ids: list[str] = Field(default_factory=list, max_length=16)
+    lora_ids: list[Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]] = Field(
+        default_factory=list, max_length=16
+    )
     audio_mode: Audio | None = None
     audio_asset_id: str | None = Field(default=None, min_length=1, max_length=128)
     crf: int | None = Field(default=None, ge=0, le=51)
@@ -95,6 +113,11 @@ class VideoRequest(Schema):
         refs = self.reference_asset_ids + self.reference_video_asset_ids
         if any(not 1 <= len(ref) <= 128 for ref in refs) or len(set(refs)) != len(refs):
             raise ValueError("Reference asset IDs must be nonempty and unique")
+        if len(set(self.lora_ids)) != len(self.lora_ids):
+            raise ValueError("LoRA IDs must be unique")
+        frame_ids = {asset_id for asset_id in (self.first_frame_asset_id, self.last_frame_asset_id) if asset_id}
+        if frame_ids.intersection(self.reference_asset_ids):
+            raise ValueError("A keyframe asset cannot also be submitted as an ordinary image reference")
         VideoCase(mode=self.mode, audio_mode=self.audio_mode or "none", image_references=len(self.reference_asset_ids),
                   video_references=len(self.reference_video_asset_ids))
         if (self.audio_mode == "forced") != (self.audio_asset_id is not None):
@@ -119,6 +142,7 @@ class VideoParameters(RenderParameters):
     shared_keyframe: bool = False
     image_references: int = 0
     video_references: int = 0
+    lora_ids: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("prompt", "negative_prompt")
     @classmethod
@@ -127,13 +151,15 @@ class VideoParameters(RenderParameters):
 
     def case(self, mode: Mode) -> VideoCase:
         return VideoCase(mode=mode, audio_mode=self.audio_mode, image_references=self.image_references,
-                         video_references=self.video_references, negative_prompt=self.negative_prompt is not None)
+                         video_references=self.video_references, lora_ids=self.lora_ids,
+                         negative_prompt=self.negative_prompt is not None)
 
 
 class VideoVerification(Verification):
     video_vae_sha256: Digest
     audio_vae_sha256: Digest
     lora_sha256: Digest | None = None
+    additional_lora_sha256s: dict[str, Digest] = Field(default_factory=dict, max_length=16)
     cases: list[VideoCase] = Field(min_length=1, max_length=120)
 
 
@@ -181,6 +207,7 @@ class H3VideoModel(Schema):
     video_vae: str
     audio_vae: str
     lora: str | None = None
+    additional_loras: list[VideoLoRA] = Field(default_factory=list, max_length=16)
     preset: Literal["base", "lightx2v-8", "pika-6"] = "base"
     quant: VideoQuantization = Field(default_factory=VideoQuantization)
     vram_budget: str = Field(default="auto", pattern=r"^(?:auto|[1-9][0-9]{0,4}(?:mb|mib|gb|gib))$")
@@ -195,9 +222,16 @@ class H3VideoModel(Schema):
 
     @model_validator(mode="after")
     def profile(self) -> H3VideoModel:
-        files = (self.checkpoint, self.text_encoder, self.video_vae, self.audio_vae, self.lora)
+        files = (self.checkpoint, self.text_encoder, self.video_vae, self.audio_vae, self.lora,
+                 *(lora.path for lora in self.additional_loras))
         if any(not Path(p).is_absolute() or "\x00" in p or ":" in p for p in files if p is not None):
             raise ValueError("Video weights require absolute local paths without Tela delimiters")
+        additional_lora_ids = [lora.id for lora in self.additional_loras]
+        additional_lora_paths = [lora.path for lora in self.additional_loras]
+        if len(set(additional_lora_ids)) != len(additional_lora_ids) or len(set(additional_lora_paths)) != len(additional_lora_paths):
+            raise ValueError("Additional LoRA IDs and paths must be unique")
+        if self.lora is not None and self.lora in additional_lora_paths:
+            raise ValueError("The preset LoRA cannot also be listed as an additional LoRA")
         allowed = {"reference_to_video"} if self.family == "h3-ref2va" else set(KEYFRAMES) - {"reference_to_video"}
         if not set(self.modes) <= allowed or len(set(self.modes)) != len(self.modes):
             raise ValueError("Generation modes must match the model family")
@@ -213,6 +247,8 @@ class H3VideoModel(Schema):
             cases = self.verification.cases
             if (self.verification.lora_sha256 is not None) != (self.lora is not None):
                 raise ValueError("Verification must match LoRA configuration")
+            if set(self.verification.additional_lora_sha256s) != set(additional_lora_ids):
+                raise ValueError("Verification must fingerprint every configured additional LoRA")
             if len({case.model_dump_json() for case in cases}) != len(cases):
                 raise ValueError("Duplicate verification case")
             for case in cases:
@@ -226,6 +262,8 @@ class H3VideoModel(Schema):
             raise ValueError("Video mode or audio mode is unsupported by this profile")
         if case.image_references > self.limits.max_image_references or case.video_references > self.limits.max_video_references:
             raise ValueError("Reference count exceeds the configured profile limit")
+        if not set(case.lora_ids) <= {lora.id for lora in self.additional_loras}:
+            raise ValueError("LoRA selection includes an unconfigured model")
         if case.negative_prompt and (self.preset != "base" or self.limits.max_cfg <= 1):
             raise ValueError("Negative prompt is unavailable for this preset")
 
@@ -260,7 +298,7 @@ class H3VideoModel(Schema):
             steps=body.steps or default_steps, cfg=body.cfg or d.cfg, sampler=body.sampler or sampler,
             audio_mode=body.audio_mode or d.audio_mode, crf=d.crf if body.crf is None else body.crf,
             video_codec=body.video_codec or d.video_codec, image_references=len(body.reference_asset_ids),
-            video_references=len(body.reference_video_asset_ids),
+            video_references=len(body.reference_video_asset_ids), lora_ids=body.lora_ids,
             shared_keyframe=body.first_frame_asset_id is not None and body.first_frame_asset_id == body.last_frame_asset_id,
         )
         self.validate_case(params.case(body.mode))
@@ -275,8 +313,9 @@ class H3VideoModel(Schema):
     def flags(self, case: VideoCase) -> set[str]:
         flags = VIDEO_FLAGS | ({"--steps"} if self.preset == "base" else {"--knots"})
         first, last = KEYFRAMES[case.mode]
+        has_references = bool(case.image_references or case.video_references)
         return flags | ({"--first-frame"} if first else set()) | ({"--last-frame"} if last else set()) | (
-            {"--ref"} if case.mode == "reference_to_video" else set()
+            {"--ref"} if has_references else set()
         ) | ({"--prompt-neg"} if case.negative_prompt else set())
 
 
@@ -311,6 +350,15 @@ def video_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             "--crf", str(params.crf), "--video-codec", params.video_codec,
             "--preview", "off", "--offline", "--metadata", "none",
         ]
+        additional_loras = {item.id: item for item in profile.additional_loras}
+        for lora_id in params.lora_ids:
+            selected = additional_loras.get(lora_id)
+            if selected is None:
+                raise EngineExecutionError("INVALID_PARAMETERS", "Selected LoRA is not configured for this model")
+            path = model_file(config, Path(selected.path))
+            if ":" in str(path):
+                raise EngineExecutionError("TELA_PATH_INVALID", "Resolved LoRA path contains a Tela delimiter")
+            args.extend(("--lora", f"{path}:{selected.strength:g}:fold"))
         if profile.ram_budget != "auto":
             args.extend(("--ram-budget", profile.ram_budget))
         if profile.spill_dir is not None:
@@ -321,9 +369,10 @@ def video_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             args.extend(("--first-frame", str(inputs[0])))
         if last:
             args.extend(("--last-frame", str(inputs[int(first and not params.shared_keyframe)])))
-        if context.job_type == "reference_to_video":
-            for path in inputs[:params.image_references + params.video_references]:
-                args.extend(("--ref", str(path)))
+        reference_start = first + last - int(params.shared_keyframe)
+        reference_end = reference_start + params.image_references + params.video_references
+        for path in inputs[reference_start:reference_end]:
+            args.extend(("--ref", str(path)))
         args.extend(("--prompt", write_prompt(context, "prompt.txt", params.prompt)))
         if params.negative_prompt is not None:
             args.extend(("--prompt-neg", write_prompt(context, "negative-prompt.txt", params.negative_prompt)))

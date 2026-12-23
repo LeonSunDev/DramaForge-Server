@@ -94,6 +94,8 @@ async def submit_video(
     if model.verification is None or not model.verification.permits(body.mode, len(input_ids), params.model_dump(exclude_none=True)):
         raise image_error(409, "TELA_CAPABILITY_UNVERIFIED", "These video parameters have no matching runtime verification")
     identity = body.model_dump(mode="json", exclude_none=True, exclude={"model_id"})
+    if not body.lora_ids:
+        identity.pop("lora_ids", None)
     if body.seed == -1:
         identity.pop("seed", None)
     try:

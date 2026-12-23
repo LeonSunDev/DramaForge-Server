@@ -14,6 +14,8 @@ Phase 2.3 在现有 Tela CLI 执行器上接入 FL2VA 和 Ref2VA。默认示例�
 | `first_last_frame` | FL2VA | 同时传入两个参数，可复用同一图片资产 |
 | `reference_to_video` | Ref2VA | `reference_asset_ids` 和可选 `reference_video_asset_ids` → 重复 `--ref`，同类保持提交顺序，先图后视频 |
 
+FL2VA 的三个帧条件模式也可以带普通参考输入：在同一个请求中保留对应 `mode` 和首/尾帧 asset ID，再加入 `reference_asset_ids`（或已启用的 `reference_video_asset_ids`）。服务会把帧条件映射到 `--first-frame` / `--last-frame`，把普通参考按顺序重复映射到 `--ref`。此组合由 Tela v0.5.24 CLI 支持。配置的参考数量上限和 `verification.cases` 必须覆盖实际组合，例如 `first_last_frame` + `image_references: 2`；未验收的组合不会出现在 `available_cases`，也不会提交到 CLI。首帧/尾帧图片不能重复作为普通图片参考。默认 FL2VA 示例开放最多 3 张图片参考、暂不开放参考视频。
+
 服务器复制经验证的图像和媒体文件原始字节。Tela 会按画布宽高比裁剪关键帧，也可能缩放参考图以适配内部限制。预设由服务端绑定。基础版用 Euler、无 LoRA、`--shift 6/3` 和 `--steps`。LightX2V 使用 Euler、8 步、CFG 1、`--shift 6/3` 和固定 Knots。Pika 使用 LCM、6 步、CFG 1、`--shift 12/3` 和对应 Knots。蒸馏配置只传 `--knots`，客户端可提交与预设一致的步数和采样器。负向提示词只开放给已单独验收的基础配置，且 CFG 大于 1。
 
 CLI 使用独立 argv，由子进程读取 attempt 内的提示词文件。输出路径固定为 attempt 的 `output/result.mp4`，设置 `--offline`、`--preview off`、`--metadata none`。`tela.video_execution_timeout_seconds` 和 `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS` 独立控制视频 CLI 超时，默认 3600 秒。租约释放需要进程组终止及新鲜 NVML 确认。状态不明时保留工作目录及阻塞租约。
@@ -21,6 +23,35 @@ CLI 使用独立 argv，由子进程读取 attempt 内的提示词文件。输�
 ## API 与时间轴
 
 `POST /v1/videos/generations` 使用 Bearer API Key，返回 HTTP 202、`job_id` 和状态。各输入必须使用 `POST /v1/assets` 返回的 ID。`reference_video_asset_ids` 的数量受配置和逐组合实机记录限制。`audio_mode` 支持 `generate` 或 `none`。选择 `forced` 时需启用该组合，并提交一份单音轨、时长匹配的独立音频资产。CLI 使用 `--audio <staged-file>`。此模式与参考视频互斥。原生音频结果包含一条音轨；无声模式要求零音轨。
+
+首尾帧与多图参考请求示例：
+
+```json
+{
+  "model_id": "h3-fl2va-int8",
+  "mode": "first_last_frame",
+  "first_frame_asset_id": "opening-asset-id",
+  "last_frame_asset_id": "ending-asset-id",
+  "reference_asset_ids": ["character-asset-id", "scene-asset-id"],
+  "lora_ids": ["cinematic", "soft-light"]
+}
+```
+
+视频 LoRA 通过模型配置中的 `additional_loras` allowlist 管理，不接受请求直接传路径。每项配置 `id`、`name`、受控目录中的绝对 `path` 和 `strength`（大于 0、最多 4）；请求中的 `lora_ids` 按数组顺序附加多个 `--lora <path>:<strength>:fold`。原有预设 LoRA 保持固定并先加载。`GET /v1/models/{id}` 返回已验收的 `available_loras` 和精确的 `available_lora_combinations`；未列入 `verification.cases` 的组合会被拒绝。验证记录需为每个配置的附加 LoRA 提供 `additional_lora_sha256s`，并用 `lora_ids` 记录每个通过实机验收的堆叠组合。
+
+模型配置示例：
+
+```yaml
+additional_loras:
+  - id: cinematic
+    name: Cinematic
+    path: /model/loras/cinematic.safetensors
+    strength: 0.8
+  - id: soft-light
+    name: Soft Light
+    path: /model/loras/soft_light.safetensors
+    strength: 1.0
+```
 
 H3 固定 24 fps，无可配置的 `--fps`。宽高必须为 32 的倍数且符合配置限额。显式帧数须满足 `17k + 5`。只提供时长时，按每秒 24 帧向上取到可执行帧数，例如 5 秒对应 124 帧。两者同时传入时需要一致。任务参数同时返回原始时长、显式帧数（若提供）、执行帧数和计划时长。Seed 省略、null 或 -1 时由服务固定，幂等重放和重试使用首次入队的值。
 

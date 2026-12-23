@@ -59,7 +59,7 @@ models:
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 0, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
     verification: null
 
   - id: h3-fl2va-turbo-int8
@@ -81,7 +81,7 @@ models:
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 0, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
     verification: null
 
   - id: h3-ref2va-int8

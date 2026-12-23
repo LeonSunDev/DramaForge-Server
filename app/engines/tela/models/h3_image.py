@@ -165,11 +165,20 @@ def parameter_case(task: str, inputs: int, parameters: dict[str, Any]) -> dict[s
         key: value for key, value in parameters.items()
         if key not in {"prompt", "negative_prompt", "seed", "duration_seconds", "requested_frames"}
     }
+    if shape.get("lora_ids") == []:
+        shape.pop("lora_ids")
     return {"task": task, "inputs": inputs, "negative_prompt": parameters.get("negative_prompt") is not None, **shape}
 
 
 def profile_fingerprint(profile: Schema) -> str:
-    return fingerprint_json(profile.model_dump(mode="json", exclude={"enabled", "name", "verification"}))
+    data = profile.model_dump(mode="json", exclude={"enabled", "name", "verification"})
+    if getattr(profile, "additional_loras", None) == []:
+        data.pop("additional_loras", None)
+    elif isinstance(data.get("additional_loras"), list):
+        for lora in data["additional_loras"]:
+            if isinstance(lora, dict):
+                lora.pop("name", None)
+    return fingerprint_json(data)
 
 
 class Verification(Schema):

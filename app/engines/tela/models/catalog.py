@@ -71,6 +71,8 @@ def model_dependencies(config: TelaSettings, model: ModelProfile) -> dict[str, P
         paths["audio_vae"] = model.audio_vae if Path(model.audio_vae) == root / "vae" / AUDIO_VAE else None
         if model.lora is not None:
             paths["lora"] = model.lora
+        for lora in model.additional_loras:
+            paths[f"additional_lora_{lora.id}"] = lora.path
     else:
         candidates = (root / "vae" / name for name in H3_IMAGE_VAES)
         selected = next((path for path in candidates if path.exists() or path.is_symlink()), None)
@@ -255,6 +257,9 @@ class H3Catalog:
                     expected += (evidence.video_vae_sha256, evidence.audio_vae_sha256)
                     if evidence.lora_sha256 is not None:
                         expected += (evidence.lora_sha256,)
+                    expected += tuple(
+                        evidence.additional_lora_sha256s[lora.id] for lora in model.additional_loras
+                    )
                 else:
                     assert model.verification is not None
                     required_flags = set(H3_FLAGS)
@@ -281,13 +286,33 @@ class H3Catalog:
         if isinstance(model, H3VideoModel):
             sampler, steps, shift, knots = PRESETS[model.preset]
             available = state.video_cases if state.available else ()
+            has_reference_mode = any(
+                mode == "reference_to_video" or any(KEYFRAMES[mode]) for mode in model.modes
+            )
+            available_lora_ids = {lora_id for case in available for lora_id in case.lora_ids}
+            available_lora_combinations: list[list[str]] = []
+            seen_lora_combinations: set[tuple[str, ...]] = set()
+            for case in available:
+                selection = tuple(case.lora_ids)
+                if selection and selection not in seen_lora_combinations:
+                    seen_lora_combinations.add(selection)
+                    available_lora_combinations.append(list(selection))
             return {
                 "id": model.id, "name": model.name, "engine": model.engine, "family": model.family,
                 "enabled": model.enabled, "tasks": model.modes, "audio_modes": model.audio_modes,
                 "supports_first_frame": any(KEYFRAMES[mode][0] for mode in model.modes),
                 "supports_last_frame": any(KEYFRAMES[mode][1] for mode in model.modes),
-                "supports_multi_reference_image": "reference_to_video" in model.modes and model.limits.max_image_references >= 2,
-                "supports_reference_video": "reference_to_video" in model.modes and model.limits.max_video_references > 0,
+                "supports_multi_reference_image": has_reference_mode and model.limits.max_image_references >= 2,
+                "supports_reference_video": has_reference_mode and model.limits.max_video_references > 0,
+                "supports_mixed_keyframe_references": any(
+                    case.mode != "reference_to_video" and (case.image_references or case.video_references)
+                    for case in available
+                ),
+                "available_loras": [
+                    {"id": lora.id, "name": lora.name, "strength": lora.strength}
+                    for lora in model.additional_loras if lora.id in available_lora_ids
+                ],
+                "available_lora_combinations": available_lora_combinations,
                 "available_tasks": list(dict.fromkeys(case.mode for case in available)),
                 "available_cases": [case.model_dump() for case in available],
                 "operator_attested_cases": [case.model_dump() for case in model.verification.cases] if model.verification else [],

@@ -64,6 +64,8 @@ def models_example(root: Path) -> str:
 
     for model in values["models"]:
         rebase(model, ("checkpoint", "text_encoder", "video_vae", "audio_vae", "lora"))
+        for lora in model.get("additional_loras", []):
+            rebase(lora, ("path",))
         if "settings" in model:
             rebase(model["settings"], ("image_vae_path",))
     return str(yaml.safe_dump(values, sort_keys=False))

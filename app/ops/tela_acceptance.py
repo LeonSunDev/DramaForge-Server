@@ -250,8 +250,11 @@ def candidate(case: PreparedCase, gpu_uuid: str) -> dict[str, Any]:
     budget = case.model.settings.vram_budget if isinstance(case.model, H3ImageModel) else case.model.vram_budget
     if budget == "auto":
         raise ValueError("Hardware verification requires a fixed VRAM budget")
+    lora_fingerprints = {
+        key: value for key, value in case.fingerprints.items() if not key.startswith("additional_lora_")
+    }
     base = {
-        **case.fingerprints, "cli_version": "0.5.24", "gpu_uuid": gpu_uuid,
+        **lora_fingerprints, "cli_version": "0.5.24", "gpu_uuid": gpu_uuid,
         "weight_layout": quantization_layout(case.model), "vram_budget": budget,
         "quantization": quant.model_dump(),
         "profile_sha256": profile_fingerprint(case.model), "parameter_cases": [fingerprint_json(shape)],
@@ -260,8 +263,11 @@ def candidate(case: PreparedCase, gpu_uuid: str) -> dict[str, Any]:
         return {**base, "tasks": [case.task], "negative_prompt": shape["negative_prompt"]}
     return {**base, "cases": [{
         "mode": case.task, "audio_mode": shape["audio_mode"], "image_references": shape["image_references"],
-        "video_references": shape["video_references"], "negative_prompt": shape["negative_prompt"],
-    }]}
+        "video_references": shape["video_references"], "lora_ids": shape.get("lora_ids", []),
+        "negative_prompt": shape["negative_prompt"],
+    }], "additional_lora_sha256s": {
+        lora.id: case.fingerprints[f"additional_lora_{lora.id}_sha256"] for lora in case.model.additional_loras
+    }}
 
 
 async def execute_case(
