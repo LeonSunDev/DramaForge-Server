@@ -1,0 +1,46 @@
+{
+  "sample_interval_seconds": 0.25,
+  "cases": [
+    {
+      "repeat": 3,
+      "request": {
+        "model_id": "h3-image-int8", "prompt": "桌上的青瓷碗", "width": 512, "height": 512, "steps": 6, "seed": 42
+      }
+    },
+    {
+      "repeat": 3,
+      "request": {
+        "model_id": "h3-fl2va-int8", "mode": "text_to_video", "prompt": "湖面泛起微波",
+        "width": 512, "height": 384, "frames": 22, "steps": 12, "audio_mode": "none", "seed": 42
+      }
+    },
+    {
+      "request": {
+        "model_id": "h3-image-int8", "prompt": "桌上的青瓷碗", "width": 512, "height": 512, "steps": 6, "seed": 42
+      }
+    },
+    {
+      "request": {
+        "model_id": "h3-fl2va-turbo-int8", "mode": "text_to_video", "prompt": "湖面泛起微波",
+        "width": 512, "height": 384, "frames": 22, "audio_mode": "none", "seed": 42
+      }
+    },
+    {
+      "request": {
+        "model_id": "h3-image-int8", "prompt": "桌上的青瓷碗", "width": 512, "height": 512, "steps": 6, "seed": 42
+      }
+    },
+    {
+      "request": {
+        "model_id": "h3-fl2va-int8", "mode": "text_to_video", "prompt": "湖面泛起微波",
+        "width": 512, "height": 384, "frames": 22, "steps": 12, "audio_mode": "none", "seed": 42
+      }
+    },
+    {
+      "request": {
+        "model_id": "h3-fl2va-turbo-int8", "mode": "text_to_video", "prompt": "湖面泛起微波",
+        "width": 512, "height": 384, "frames": 22, "audio_mode": "none", "seed": 42
+      }
+    }
+  ]
+}

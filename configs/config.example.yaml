@@ -1,3 +1,5 @@
+# scripts/install.sh initializes missing files and generates the bearer key in .env.
+# Host, port, data paths and model paths can be chosen at first installation.
 server:
   host: 127.0.0.1
   port: 8766
@@ -14,7 +16,7 @@ tela:
   working_directory: null
   model_root: /model
   model_allowed_roots: [] # Optional additional read-only directories for model links.
-  models_file: null # Set to the administrator-owned Tela model profiles YAML.
+  models_file: null # The installer points a new configuration to ./models.yaml.
   execution_timeout_seconds: 1800
   video_execution_timeout_seconds: 3600
   termination_grace_seconds: 15

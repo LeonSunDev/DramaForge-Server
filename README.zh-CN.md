@@ -6,6 +6,7 @@ DramaForge-Server 是由 Tela CLI 驱动的统一 AI 媒体生成服务，提供
 
 面向 DramaForge Desktop 及其他可调用 HTTP API 的应用，支持自托管和本地优先推理。
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![SQLite](https://img.shields.io/badge/Database-SQLite-003B57)
@@ -101,29 +102,39 @@ flowchart TD
 
 ## 快速开始
 
+### 安装并启动
+
+```bash
+git clone https://github.com/LeonSunDev/DramaForge-Server.git
+cd DramaForge-Server
+bash scripts/install.sh --gpu
+bash scripts/start.sh --background
+```
+
+安装器创建或复用 `.venv`，初始化缺失的配置文件和新 API Key，升级 SQLite，并将脱敏的 Tela 诊断报告保存到数据根目录的 `runtime/diagnostics/`。Linux 首次安装时，`--gpu` 默认选择生产环境。服务默认监听 `127.0.0.1:8766`，仅在传入 `--start` 时由安装器启动。
+
+首次部署到已挂载且可写的数据盘时，可指定数据目录和模型根目录。`--start` 会验证托管实例的 `/health` 和 `/ready` 均可用。
+
+```bash
+bash scripts/install.sh --gpu \
+  --storage-root /data/dramaforge \
+  --model-root /model \
+  --port 8766 \
+  --start
+```
+
+安装器保留已有配置值和模型文件。安装参数与已有配置冲突时会报错。进程环境变量仍优先于 `.env` 和 YAML。无人值守安装可用 `--non-interactive`，在可信终端显式查看有效密钥可用 `--show-key`，只读诊断可用 `--check`。[安装参数与部署说明](docs/deployment-linux.md)
+
 ### 使用 CPU Mock 引擎在本地运行
 
-将 `<GITHUB_REPOSITORY_URL>` 替换为项目的 GitHub 克隆地址。以下命令均在服务端项目根目录执行。
+首次配置纯 CPU 开发环境时，在同一项目目录运行：
 
 ```bash
-git clone '<GITHUB_REPOSITORY_URL>' DramaForge-Server
-cd DramaForge-Server
-cp .env.example .env
-chmod 600 .env
+bash scripts/install.sh --environment development
+bash scripts/start.sh --foreground
 ```
 
-编辑 `.env`，将 `DF_API_KEY` 改为自己的密钥。运行 Mock 任务需要保留 `DF_ENVIRONMENT=development`。可使用默认 SQLite 文件和存储根目录，也可在安装和迁移前设置 `DF_DATABASE_URL` 与 `DF_STORAGE_ROOT`。
-
-```bash
-./scripts/install.sh
-./scripts/migrate.sh upgrade
-./scripts/doctor.sh
-./scripts/start.sh --foreground
-```
-
-安装脚本会创建或复用 `.venv`、安装运行依赖并创建托管存储目录。创建新虚拟环境时，可用 `DF_INSTALL_PYTHON` 指定 Python 解释器。纯 CPU 开发环境出现 NVML 警告属于预期情况。
-
-在另一个终端检查服务就绪状态并提交 Mock 任务。先在客户端终端将 `DF_API_KEY` 设为 `.env` 中配置的值。
+在另一个终端检查服务就绪状态并提交 Mock 任务。先在客户端终端将 `DF_API_KEY` 设为服务当前配置的值。
 
 ```bash
 base=http://127.0.0.1:8766
@@ -140,13 +151,13 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 
 ### 配置 Linux GPU 推理
 
-1. 安装 NVIDIA 驱动、[Tela v0.5.24 CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md) 和待用模型的本地权重。在服务端目录运行 `./scripts/install.sh --gpu` 安装 NVML Python 依赖。
-2. 将 `configs/models.example.yaml` 复制为 `models.yaml`。设置 `DF_TELA__EXECUTABLE` 为可信的 Tela 可执行文件或 PATH 命令，`DF_TELA__MODEL_ROOT` 为模型根目录的绝对路径，以及 `DF_TELA__MODELS_FILE=./models.yaml`。将配置中的权重路径改为实际安装位置。
-3. 对已配置的数据库运行 `./scripts/migrate.sh upgrade`，然后运行 `./scripts/doctor.sh` 和 `./scripts/tela-doctor.sh --output ./tela-capabilities.json`。Tela 诊断记录版本、帮助旗标和设备信息。每次运行时使用新的报告路径。
-4. 按 [Phase 2 Linux 实机验收指南](docs/phase2-acceptance.md)核验目标 GPU、CLI 二进制、权重及请求组合。指南说明如何复制[示例验收计划](configs/tela-acceptance.example.json)，用 `./scripts/tela-accept.sh` 执行计划并在启用模型前复核报告。
-5. 只将通过复核的实机验收记录填入对应模型配置，启用这些配置及 `DF_TELA__ENABLED=true`，然后启动服务。部署时使用 `DF_ENVIRONMENT=production` 和非占位的 API Key。启动后检查 `/ready` 和需要认证的 `/v1/capabilities`。
+安装成功表示基础服务与诊断流程已准备就绪。新生成的模型配置和 Tela 推理默认禁用，等待实机验收。
 
-后台运维可使用 `./scripts/start.sh --background`、`./scripts/status.sh`、`./scripts/stop.sh` 和 `./scripts/restart.sh --background`。使用 `./scripts/backup.sh` 创建 SQLite 快照。已有实例的升级和备份按部署指南操作。[Linux 单机部署](docs/deployment-linux.md)
+1. 准备 NVIDIA 驱动、兼容的 [Tela CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md) 和本地权重。安装器可检测 PATH 中已有的 CLI。初始化配置时，也可使用 `--tela-bin` 指定二进制文件。
+2. 根据实际安装的权重编辑生成的 `models.yaml`。按 [Phase 2 Linux 实机验收指南](docs/phase2-acceptance.md)核验目标 GPU、CLI 二进制、权重及请求组合。
+3. 将通过复核的验收记录填入对应模型配置，再启用这些配置和 Tela 引擎。重启服务并检查需要认证的 `/v1/capabilities`。
+
+使用 `bash scripts/status.sh`、`bash scripts/stop.sh` 和 `bash scripts/restart.sh --background` 控制服务。如需升级数据库结构，重新安装前应先停止服务和其他数据库写入者。迁移工具会在修改已有数据库前创建经过校验的 SQLite 备份。[Linux 单机部署](docs/deployment-linux.md)
 
 ## 配置说明
 
@@ -160,8 +171,8 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 
 | 模块 | 设置及默认值 |
 | --- | --- |
-| 服务和认证 | `DF_HOST=127.0.0.1`、`DF_PORT=8766`、`DF_ENVIRONMENT=development`、`DF_LOG_LEVEL` 和 `DF_API_KEY`。请替换示例密钥。 |
-| 数据库和存储 | `DF_DATABASE_URL=sqlite+aiosqlite:///./data/database/dramaforge.db` 和 `DF_STORAGE_ROOT=./data`。使用可写路径，并将资产与临时文件放在同一本地文件系统。 |
+| 服务和认证 | `DF_HOST=127.0.0.1`、`DF_PORT=8766`、`DF_ENVIRONMENT=development`、`DF_LOG_LEVEL` 和 `DF_API_KEY`。首次初始化配置时，如果没有有效密钥，安装器会生成密钥。 |
+| 数据库和存储 | `DF_DATABASE_URL` 和 `DF_STORAGE_ROOT`。新安装默认在所选数据根下配置 SQLite 的绝对路径。使用可写路径，并将资产与临时文件放在同一本地文件系统。 |
 | 媒体 | `DF_FFMPEG_BINARY`、`DF_FFPROBE_BINARY`、上传和媒体限额，以及控制上传容量阈值的 `DF_MIN_FREE_BYTES`。 |
 | Tela CLI 和模型 | `DF_TELA__ENABLED`、`DF_TELA__EXECUTABLE`、`DF_TELA__MODEL_ROOT` 和 `DF_TELA__MODELS_FILE`。图片和视频推理超时分别由 `DF_TELA__EXECUTION_TIMEOUT_SECONDS` 和 `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS` 设置。 |
 | GPU | `gpu.allowed_devices`（UUID 或设备索引）、`gpu.min_free_vram_mb`、租约时间及可选锁目录。每张 GPU 使用一个独占租约。显存阈值用于调度策略。 |
@@ -350,4 +361,6 @@ DramaForge-Server 是独立集成项目。感谢 [Tela](https://github.com/sfuma
 
 ## 许可证
 
-当前仓库尚未提供代码许可证。复用或再分发代码前请向维护者确认授权条款。第三方推理工具、模型和权重分别适用各自的许可条款。
+版权所有 © 2026 LeonSunDev。DramaForge-Server 自身源码（包括 Tela 适配器）采用 Apache License 2.0。[许可证全文](LICENSE) · [版权声明](NOTICE)
+
+项目采用的 Apache-2.0 不覆盖独立 Tela 推理引擎、MiniMax H3 或 H3 Image 模型权重及其他第三方组件。使用或再分发这些组件时，须遵守对应的上游许可证。[第三方许可声明](THIRD_PARTY_NOTICES.md)

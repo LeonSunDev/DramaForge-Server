@@ -1,54 +1,60 @@
 # Linux 单机部署
 
-目标是 Linux 单机、一张 RTX 4090 24 GB、一个 DramaForge-Server 实例和一个 Uvicorn worker。RTX 4090 驱动、Tela 环境和权重目录由部署者管理。Phase 1 的服务可以在无 GPU 的机器启动。真实 Tela 及 H3 推理接入留到 Phase 2。
+服务以单实例、单 Uvicorn worker 模式运行。基础服务可在无 GPU 环境运行。Linux RTX 4090 实机验收按 [Phase 2 实机验收指南](phase2-acceptance.md)执行。
 
-## 安装
+## 一键安装
 
-准备 Python 3.11 或更新版本及其 venv、pip，Python 自带的 SQLite 需为 3.35 或更新版本。另备系统 FFmpeg 和 ffprobe。当前工程验证使用 macOS 上的 Python 3.13.18，Linux 和其他 Python 小版本尚待部署验证。先确认这些命令都可运行。
-
-```bash
-python3 --version
-ffmpeg -version
-ffprobe -version
-cp .env.example .env
-chmod 600 .env
-# 编辑 .env，设置独立 API Key 和 DF_ENVIRONMENT=production
-./scripts/install.sh --gpu
-```
-
-`install.sh` 在已有可用的 `.venv` 中安装应用。未创建时使用系统 Python 或 `DF_INSTALL_PYTHON` 建立环境。默认只安装运行依赖，`--gpu` 安装可选 NVML Python 接口，`--dev` 安装 pytest、Ruff 和 mypy。已有环境可用 `./scripts/install.sh --check` 做只读诊断。若 venv 或 FFmpeg 缺失，使用发行版的软件包安装相应系统组件。
-
-## 配置和目录
-
-- 默认监听 `127.0.0.1:8766`。可用 `DF_HOST`、`DF_PORT` 和 `DF_LOG_LEVEL` 覆盖。YAML 样例在 `configs/config.example.yaml`，默认读项目根的 `config.yaml`，也可设置 `DF_CONFIG_FILE`。进程环境变量优先级高于 `.env`，两者优先于 YAML。
-- 生产启动拒绝空密钥及样例密钥。业务请求使用 `Authorization: Bearer <API Key>`。通过反向代理或内网接入，配置 TLS 和访问规则后再显式决定是否监听 `0.0.0.0`。不要把密钥放进命令行参数或代理访问日志。
-- 设置 `DF_STORAGE_ROOT` 和 `DF_DATABASE_URL`，分别明确指定数据根与 SQLite 文件。例如 `/var/lib/dramaforge` 和 `sqlite+aiosqlite:////var/lib/dramaforge/database/dramaforge.db`。服务用户须拥有读写权限。资产目录和临时目录须使用同一个本地文件系统。
-- 数据根下包含 `assets/`、`temp/`、`jobs/`、`logs/`、`runtime/` 和 `backups/`。默认 GPU 锁在 `runtime/gpu-locks/`，后台日志在 `logs/server.log`。保留运行目录及锁文件，日志轮转放在受控维护时间。
-- 权重单独存放在模型目录，区别于服务和媒体目录。Phase 2.1 由本服务启动 Tela CLI，配置 `DF_TELA__EXECUTABLE` 与 `DF_TELA__MODEL_ROOT`。旧 `DF_TELA_URL` 已弃用。用 `scripts/tela-doctor.sh --output ./tela-capabilities-linux.json` 保存脱敏版本和帮助报告，详情见 [Tela CLI](tela-cli.md)。
-
-## 迁移和运行
+准备 Python 3.11+ 及其 `venv`、SQLite 3.35+、FFmpeg 和 ffprobe。安装器优先使用可用的 uv，否则使用虚拟环境中的 pip。系统缺少这些工具时，通过系统包管理器安装。
 
 ```bash
-./scripts/migrate.sh current
-./scripts/migrate.sh head
-./scripts/migrate.sh upgrade
-./scripts/doctor.sh
-./scripts/start.sh --foreground
+git clone https://github.com/LeonSunDev/DramaForge-Server.git
+cd DramaForge-Server
+bash scripts/install.sh --gpu
+bash scripts/start.sh --background
 ```
 
-首次部署先迁移空库。升级已部署实例时先停止服务，确认没有其他数据库写入者，再执行升级。若现有库落后，迁移工具会先做完整性验证通过的 SQLite 快照。引导命令 `start.sh --migrate` 可显式选择同一流程；默认启动要求数据库已在 head。遇到有表却无版本的库，先核对来源和结构，保留原库及备份，避免直接登记为 head。
+安装器创建或复用 `.venv`，初始化缺失的 `.env`、`config.yaml` 和 `models.yaml`，生成所需的 API Key，准备数据目录，迁移数据库并执行诊断。Linux 首次使用 `--gpu` 时默认选择 `production`，监听地址默认为 `127.0.0.1:8766`。用 `DF_INSTALL_PYTHON` 指定创建新虚拟环境的解释器。
 
 ```bash
-./scripts/start.sh --background
-./scripts/status.sh
-tail -n 100 /var/lib/dramaforge/logs/server.log
-./scripts/stop.sh --timeout 30
-./scripts/restart.sh --background
+bash scripts/install.sh --gpu \
+  --storage-root /data/dramaforge \
+  --model-root /model \
+  --port 8766 \
+  --start
 ```
 
-前台和后台均等待本实例的 `/ready`。前台日志写终端，后台日志写入数据根。后台重启请指定 `--background`，重启先等待原实例退出。停止由持有实例锁的进程自行处理；陈旧 PID 不用于发送信号。只有明确指定 `stop.sh --force` 且正常停止超时才会请求强制退出。强停后检查中断任务和阻塞 GPU 租约。
+请先由部署者挂载数据盘并授予服务账户读写权限。默认使用项目内的 `./data`。安装器会报告文件系统及剩余空间。已有独立 SQLite 路径保持有效，新建配置默认使用所选数据根下的绝对 SQLite 路径。
 
-状态命令退出码 0 表示运行健康，3 表示未启动，1 表示健康异常或前次退出不干净。端口不可用时先确认是否有另一个服务占用，再修正配置。诊断中的 NVML 警告允许 CPU 开发流程继续；在 Linux 环境检查驱动和服务用户访问权限。接口可用性以 `/v1/capabilities` 为准。
+| 参数 | 用途 |
+| --- | --- |
+| `--gpu` / `--dev` | 安装 NVML 或开发依赖，可同时使用。 |
+| `--storage-root PATH` / `--model-root PATH` | 设置本地数据根和模型根。相对路径以项目目录为基准。 |
+| `--tela-bin PATH` | 选择已安装的 Tela 可执行文件，也可传入 PATH 命令。 |
+| `--host HOST` / `--port PORT` / `--environment ENV` | 设置监听地址、端口和运行环境。 |
+| `--start` | 安装成功后后台启动服务，并核验同一托管实例的 `/health` 和 `/ready`。已有的健康实例会复用。 |
+| `--non-interactive` / `--show-key` | 前者禁止自动展示新生成的密钥，后者显式展示当前有效密钥。 |
+| `--check` / `--help` | 使用现有虚拟环境做只读诊断，或查看帮助。 |
+
+## 配置、安全与验收
+
+- 进程环境变量优先于 `.env`，后者优先于 YAML。默认读取项目内的 `config.yaml`，可通过进程环境中的 `DF_CONFIG_FILE` 指向其他 YAML。安装参数用于初始化新配置。若与现有有效值冲突，先明确编辑对应设置再重试。
+- 安装器保留现有配置和密钥，并将项目的 `.env` 设为 `0600`。有效的环境变量或 YAML 密钥继续生效。已有配置只含示例密钥时，需先换成独立密钥。首次交互安装可以显示一次新密钥。重复安装和非交互安装只在显式传入 `--show-key` 时显示完整密钥。
+- 数据根下包含 `database/`、`assets/`、`temp/`、`jobs/`、`logs/`、`runtime/` 和 `backups/`。资产和临时目录须在同一本地文件系统。后台日志位于 `logs/server.log`，诊断报告保存在 `runtime/diagnostics/install-*/tela-capabilities.json`。
+- 诊断结果按 `PASS`、`WARN`、`FAIL` 和 `NOT VERIFIED` 报告。缺少 Tela、GPU 或权重时，基础安装仍可完成。Tela 版本和帮助检查不会执行推理。真实推理需要部署者提供驱动、Tela CLI 和权重，完成 [H3 实机验收](phase2-acceptance.md)后再启用模型。
+- 服务默认仅在回环地址监听。需要远程连接时，先配置 TLS 和访问限制。业务接口使用 `Authorization: Bearer <API Key>`。
+
+## 更新与运维
+
+运行同一安装命令即可更新依赖并检查数据库。数据库已到 Alembic head 时跳过迁移。存在待执行迁移时，安装器会检查托管实例、存储锁和已开始的 SQLite 写事务，并在变更前验证现有库的备份。维护窗口内需先停止服务以及所有可能写库的外部工具。
+
+```bash
+bash scripts/status.sh
+bash scripts/stop.sh
+bash scripts/install.sh --gpu
+bash scripts/start.sh --background
+```
+
+后台启动由就绪检查确认。要在前台运行，使用 `bash scripts/start.sh --foreground`。遇到未知版本或有表却无版本的数据库，应先核对来源及结构。迁移和恢复工具见[数据库迁移](database-migrations.md)。
 
 ## 备份、恢复和清理
 
@@ -68,4 +74,4 @@ tail -n 100 /var/lib/dramaforge/logs/server.log
 2. 运行 `scripts/doctor.sh`。对照 NVML 和 `nvidia-smi` 的 UUID 与显存读数，允许采样时刻造成的空闲显存差异。
 3. 检查 GPU 锁目录的权限和所在本地文件系统。所有协作进程使用相同数据库及锁目录。
 4. 使用 Bearer API Key 请求 `GET /v1/gpu/status` 和 `GET /v1/gpu/leases`。核对设备、允许列表、计算进程和阻塞原因。
-5. Phase 2 使用真实 GPU 测试执行器或推理引擎确认低显存时进入 `waiting_gpu`，以及任务结束或取消后确认 GPU 实际释放。模拟数据只用于本地工程验收。
+5. 按实机验收指南使用真实 GPU 测试执行器或推理引擎，确认低显存时进入 `waiting_gpu`，以及任务结束或取消后确认 GPU 实际释放。模拟数据只用于本地工程验收。

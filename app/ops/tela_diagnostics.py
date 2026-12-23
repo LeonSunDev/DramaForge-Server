@@ -21,7 +21,20 @@ from app.engines.tela.models.h3_video import VIDEO_FLAGS, VideoCase
 from app.gpu.monitor import GpuMonitor
 
 
-def write_report(path: Path, report: dict[str, Any]) -> None:
+def hide_api_key(value: Any, key: str) -> Any:
+    if not key:
+        return value
+    if isinstance(value, str):
+        return value.replace(key, "[redacted]")
+    if isinstance(value, dict):
+        return {hide_api_key(name, key): hide_api_key(item, key) for name, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hide_api_key(item, key) for item in value]
+    return value
+
+
+def write_report(path: Path, report: dict[str, Any], *, api_key: str = "") -> None:
+    report = hide_api_key(report, api_key)
     payload = json.dumps(report, ensure_ascii=False, indent=2, default=str, allow_nan=False) + "\n"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -68,7 +81,7 @@ def tool_version(binary: str) -> str | None:
         return None
     try:
         result = subprocess.run([found, "-version"], capture_output=True, text=True, check=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, UnicodeError, subprocess.SubprocessError):
         return None
     words = result.stdout.split(maxsplit=3)
     return " ".join(words[:3]) if len(words) >= 3 and words[1] == "version" else None

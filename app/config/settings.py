@@ -130,13 +130,14 @@ class Settings(BaseSettings):
         return env_settings, dotenv_settings, init_settings, file_secret_settings
 
 
-def load_settings() -> Settings:
+def load_settings(*, yaml_path: Path | None = None, env_file: Path = Path(".env")) -> Settings:
     explicit = os.getenv("DF_CONFIG_FILE")
-    path = Path(explicit or "config.yaml")
+    path = yaml_path if yaml_path is not None else Path(explicit or "config.yaml")
+    values: dict[str, Any] = {"_env_file": env_file}
     if not path.is_file():
-        if explicit is not None or path.exists():
+        if yaml_path is not None or explicit is not None or path.exists():
             raise ValueError("Configured YAML file is unavailable")
-        return Settings()
+        return Settings(**values)
 
     try:
         document = yaml.safe_load(path.read_text())
@@ -151,7 +152,6 @@ def load_settings() -> Settings:
         return value
 
     root = mapping(document, "root")
-    values: dict[str, Any] = {}
     sections = {
         "server": {"host": "host", "port": "port", "environment": "environment", "log_level": "log_level"},
         "auth": {"api_key": "api_key"},

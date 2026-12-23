@@ -6,6 +6,7 @@ A unified AI media generation server powered by Tela CLI, featuring image and vi
 
 Self-hosted, local-first inference for DramaForge Desktop and any application that can call an HTTP API.
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![SQLite](https://img.shields.io/badge/Database-SQLite-003B57)
@@ -101,29 +102,39 @@ These profiles are supplied in [`configs/models.example.yaml`](configs/models.ex
 
 ## Quick Start
 
+### Install and start
+
+```bash
+git clone https://github.com/LeonSunDev/DramaForge-Server.git
+cd DramaForge-Server
+bash scripts/install.sh --gpu
+bash scripts/start.sh --background
+```
+
+The installer creates or reuses `.venv`, initializes missing configuration files and a new API key, upgrades SQLite, and saves a sanitized Tela diagnostic report under the storage root at `runtime/diagnostics/`. On a fresh Linux install, `--gpu` selects production mode. The default listener is `127.0.0.1:8766`. The installer leaves the service stopped unless you pass `--start`.
+
+For a fresh installation on a data volume that you already mounted and made writable, specify the storage and model roots. `--start` verifies that the managed service responds to both `/health` and `/ready`.
+
+```bash
+bash scripts/install.sh --gpu \
+  --storage-root /data/dramaforge \
+  --model-root /model \
+  --port 8766 \
+  --start
+```
+
+Existing configuration values and model files are preserved. Installation flags that conflict with an existing setting fail with an explanation. Exported settings retain precedence over `.env` and YAML. Use `--non-interactive` for unattended installs, `--show-key` to explicitly display the effective key in a trusted terminal, and `--check` for read-only diagnostics. [Installer and deployment details](docs/deployment-linux.md)
+
 ### Run locally with the CPU Mock engine
 
-Replace `<GITHUB_REPOSITORY_URL>` with the project's GitHub clone URL. The server project lives at the root of the directory used by the commands below.
+For a fresh CPU-only development install, use the same checkout and run:
 
 ```bash
-git clone '<GITHUB_REPOSITORY_URL>' DramaForge-Server
-cd DramaForge-Server
-cp .env.example .env
-chmod 600 .env
+bash scripts/install.sh --environment development
+bash scripts/start.sh --foreground
 ```
 
-Edit `.env` and set `DF_API_KEY` to your own secret. Keep `DF_ENVIRONMENT=development` for Mock jobs. You can keep the default SQLite file and storage root or set `DF_DATABASE_URL` and `DF_STORAGE_ROOT` before installation and migration.
-
-```bash
-./scripts/install.sh
-./scripts/migrate.sh upgrade
-./scripts/doctor.sh
-./scripts/start.sh --foreground
-```
-
-The installer creates or reuses `.venv`, installs runtime dependencies, and creates managed storage directories. Set `DF_INSTALL_PYTHON` to select a Python interpreter when creating a new environment. An NVML warning is expected on a CPU-only development host.
-
-In a second terminal, check readiness and submit a Mock job. Set `DF_API_KEY` in the client shell to the value configured in `.env`.
+In a second terminal, check readiness and submit a Mock job. Set `DF_API_KEY` in the client shell to the value configured for the service.
 
 ```bash
 base=http://127.0.0.1:8766
@@ -140,13 +151,13 @@ Use the returned `job_id` with the [status and download commands](#check-cancel-
 
 ### Configure Linux GPU inference
 
-1. Install the NVIDIA driver, the [Tela v0.5.24 CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md), and the local weights for the profiles you intend to use. From the server directory, run `./scripts/install.sh --gpu` to install the NVML Python dependency.
-2. Copy `configs/models.example.yaml` to `models.yaml`. Set `DF_TELA__EXECUTABLE` to the trusted Tela binary or PATH command, `DF_TELA__MODEL_ROOT` to the absolute model root, and `DF_TELA__MODELS_FILE=./models.yaml`. Edit the profile paths to match the installed weights.
-3. Run `./scripts/migrate.sh upgrade` on the configured database, then run `./scripts/doctor.sh` and `./scripts/tela-doctor.sh --output ./tela-capabilities.json`. The Tela diagnostic records version, help flags, and device details. Choose a new report path for each run.
-4. Use the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) to verify the target GPU, binary, weights, and request combinations. The guide covers running `./scripts/tela-accept.sh` against a copy of the [example acceptance plan](configs/tela-acceptance.example.json) and reviewing its report before enabling a model.
-5. Save only the reviewed verification records in the matching profiles, enable those profiles and `DF_TELA__ENABLED=true`, and start the service. Use `DF_ENVIRONMENT=production` for deployment and a non-placeholder API key. Check `/ready` and the authenticated `/v1/capabilities` after launch.
+A successful installation confirms the base service and diagnostics. It leaves newly created model profiles and Tela inference disabled pending hardware verification.
 
-For background operation, use `./scripts/start.sh --background`, `./scripts/status.sh`, `./scripts/stop.sh`, and `./scripts/restart.sh --background`. Use `./scripts/backup.sh` for a SQLite snapshot. Follow the deployment guide when upgrading or backing up an existing instance. [Linux deployment](docs/deployment-linux.md)
+1. Provision the NVIDIA driver, a compatible [Tela CLI](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md), and the local weights. The installer can detect an existing CLI on PATH. Use `--tela-bin` to choose the binary when initializing configuration.
+2. Edit the generated `models.yaml` to match the installed weights. Follow the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) for the exact target GPU, binary, weights, and request combinations.
+3. Save the reviewed verification records in the matching profiles and enable those profiles and the Tela engine. Restart the service and inspect the authenticated `/v1/capabilities` endpoint.
+
+Use `bash scripts/status.sh`, `bash scripts/stop.sh`, and `bash scripts/restart.sh --background` for service control. If a schema upgrade is needed, pause the service and other database writers before reinstalling. The migration takes a verified SQLite backup before changing an existing database. [Linux deployment](docs/deployment-linux.md)
 
 ## Configuration
 
@@ -160,8 +171,8 @@ Process environment variables override `.env`, which overrides YAML. The service
 
 | Area | Settings and defaults |
 | --- | --- |
-| Server and authentication | `DF_HOST=127.0.0.1`, `DF_PORT=8766`, `DF_ENVIRONMENT=development`, `DF_LOG_LEVEL`, and `DF_API_KEY`. Replace the sample key. |
-| Database and storage | `DF_DATABASE_URL=sqlite+aiosqlite:///./data/database/dramaforge.db` and `DF_STORAGE_ROOT=./data`. Use writable paths and keep assets and temporary files on the same local filesystem. |
+| Server and authentication | `DF_HOST=127.0.0.1`, `DF_PORT=8766`, `DF_ENVIRONMENT=development`, `DF_LOG_LEVEL`, and `DF_API_KEY`. The installer generates a key for a new local configuration unless a valid key is already configured. |
+| Database and storage | `DF_DATABASE_URL` and `DF_STORAGE_ROOT`. A new install uses an absolute SQLite path under the selected storage root. Use writable paths and keep assets and temporary files on the same local filesystem. |
 | Media | `DF_FFMPEG_BINARY`, `DF_FFPROBE_BINARY`, upload and media limits, and `DF_MIN_FREE_BYTES` for the upload capacity threshold. |
 | Tela CLI and models | `DF_TELA__ENABLED`, `DF_TELA__EXECUTABLE`, `DF_TELA__MODEL_ROOT`, and `DF_TELA__MODELS_FILE`. Configure image and video execution timeouts separately with `DF_TELA__EXECUTION_TIMEOUT_SECONDS` and `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS`. |
 | GPU | `gpu.allowed_devices` (UUIDs or device indices), `gpu.min_free_vram_mb`, lease timing, and an optional lock directory. The scheduler uses one exclusive lease per GPU. VRAM thresholds are scheduling policy. |
@@ -350,4 +361,6 @@ DramaForge-Server is an independent integration. Thanks to [Tela](https://github
 
 ## License
 
-A code license has yet to be provided in this repository. Check with the maintainers for code reuse and redistribution terms. Third-party inference tools, models, and weights are governed by their own terms.
+Copyright 2026 LeonSunDev. DramaForge-Server's own source code, including its Tela adapter, is licensed under the Apache License, Version 2.0. [License text](LICENSE) · [Copyright notice](NOTICE)
+
+The project's Apache-2.0 license does not cover the standalone Tela inference engine, MiniMax H3 or H3 Image model weights, or other third-party components. You must comply with the applicable upstream licenses for the components you use or redistribute. [Third-party notices](THIRD_PARTY_NOTICES.md)
