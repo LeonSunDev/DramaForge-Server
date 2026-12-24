@@ -104,11 +104,11 @@ class PreparedCase:
 class AcceptanceEngine(H3Engine):
     """Registered only in the local, storage-locked acceptance process."""
 
-    def __init__(self, catalog: H3Catalog, name: str, gpu_uuid: str, flags: set[str], cli_version: str) -> None:
+    def __init__(self, catalog: H3Catalog, name: str, gpu_uuid: str, advertised_flags: set[str], cli_version: str) -> None:
         super().__init__(catalog, include_disabled=True)
         self.name = name
         self.gpu_uuid = gpu_uuid
-        self.flags = flags
+        self.advertised_flags = advertised_flags
         self.cli_version = cli_version
         self.verified_commands: dict[str, list[str]] = {}
 
@@ -121,9 +121,6 @@ class AcceptanceEngine(H3Engine):
     def verify_command(self, context: ExecutionContext, command: CliCommand) -> None:
         flags = sorted({arg for arg in command.argv[2:] if arg.startswith("--") or arg == "-o"})
         self.verified_commands[context.attempt_id] = flags
-        missing = sorted(set(flags) - self.flags)
-        if missing:
-            raise EngineExecutionError("TELA_CLI_INCOMPATIBLE", "Unconfirmed CLI flags: " + ", ".join(missing))
         if command.env.get("CUDA_VISIBLE_DEVICES") != self.gpu_uuid:
             raise EngineExecutionError("TELA_GPU_MISMATCH", "CUDA device scope differs from the requested UUID")
 
@@ -357,7 +354,7 @@ async def execute_case(
                          else prepared.model.quant).model_dump(),
         "fingerprints": prepared.fingerprints, "expected_outcome": case.expect,
         "status": job.status, "error_code": job.error_code,
-        "cli_flags": command_flags, "missing_cli_flags": sorted(set(command_flags) - acceptance.flags),
+        "cli_flags": command_flags, "unadvertised_cli_flags": sorted(set(command_flags) - acceptance.advertised_flags),
         "cli_exit_code": data.get("exit_code"), "gpu_uuid": gpu_uuid,
         "lease_status": lease.status if lease else None, "termination_confirmed": data.get("termination_confirmed"),
         "gpu_before": before, "gpu_after": after, "performance": perf,

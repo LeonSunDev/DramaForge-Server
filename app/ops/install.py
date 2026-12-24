@@ -36,7 +36,11 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--check", action="store_true", help="Run read-only diagnostics in the existing virtual environment")
     parser.add_argument("--start", action="store_true", help="Start in the background and verify health and readiness")
     parser.add_argument("--storage-root", type=Path, metavar="PATH", help="Set the media and runtime data root")
-    parser.add_argument("--model-root", type=Path, metavar="PATH", help="Set the root of existing local model weights")
+    parser.add_argument("--model-root", type=Path, metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--model-mount", type=Path, metavar="PATH",
+        help="Search this optional mounted directory and link configured weights into the model root",
+    )
     parser.add_argument("--tela-bin", metavar="PATH", help="Set a local Tela executable or PATH command")
     tela = parser.add_mutually_exclusive_group()
     tela.add_argument("--install-tela", action="store_true", help="Install Tela or add a separate version if the existing CLI is incompatible")
@@ -47,8 +51,13 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--port", type=port_number, metavar="PORT", help="Set the port (default 8766)")
     parser.add_argument("--environment", choices=("development", "test", "production"), help="Set the service environment")
     parser.add_argument("--show-key", action="store_true", help="Explicitly print the effective API key after success")
-    parser.add_argument("--non-interactive", action="store_true", help="Suppress automatic display of a newly generated key")
+    parser.add_argument(
+        "--non-interactive", action="store_true", help="Skip prompts and suppress automatic display of a new key",
+    )
     args = parser.parse_args()
+    project_model_root = Path(__file__).resolve().parents[2] / "model"
+    if args.model_root is not None and args.model_root.expanduser().resolve() != project_model_root.resolve():
+        parser.error("model root is fixed to the project model/ directory; use --model-mount for external weights")
     tela_options = args.tela_version is not None or args.tela_install_dir is not None
     if (args.skip_tela and tela_options) or (tela_options and not (args.gpu or args.install_tela)):
         parser.error("--tela-version and --tela-install-dir require automatic installation (--gpu or --install-tela)")
@@ -69,7 +78,7 @@ def arguments() -> argparse.Namespace:
 
 
 def config_flags(args: argparse.Namespace) -> tuple[object, ...]:
-    return (args.storage_root, args.model_root, args.tela_bin, args.host, args.port, args.environment)
+    return (args.storage_root, args.model_root, args.model_mount, args.tela_bin, args.host, args.port, args.environment)
 
 
 def stage(message: str) -> None:

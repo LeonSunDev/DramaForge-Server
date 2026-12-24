@@ -1,14 +1,16 @@
-"""Fetch Tela's main installer and mediate its official release download."""
+"""Fetch Tela's installer from the pinned OSS source ZIP and mediate release downloads."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import sys
 import time
+import zipfile
 from http.client import HTTPException
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -16,11 +18,10 @@ from urllib.request import Request, urlopen
 from app.ops import OpsError
 
 REPOSITORY = "sfumato-ai/tela"
-MAIN_INSTALLER = "https://gitee.com/LeonSunDev/tela/raw/main/install.sh"
-OFFICIAL_MAIN_INSTALLER = f"https://raw.githubusercontent.com/{REPOSITORY}/main/install.sh"
+TELA_SOURCE_ARCHIVE = "https://leonsun.oss-cn-beijing.aliyuncs.com/tela-0.5.26.zip"
 CLI_ARCHIVE_URL = re.compile(
     r"https://github\.com/sfumato-ai/tela/releases/(?:latest/download|download/v\d{1,4}\.\d{1,4}\.\d{1,4})/"
-    r"tela-linux-x86_64-cu\d{3}\.tar\.gz"
+    r"(?:tela-linux-x86_64-cu\d{3}\.tar\.gz|tela-windows-x86_64-cu\d{3}\.zip)"
 )
 OSS_CLI_ARCHIVES = {
     "tela-linux-x86_64-cu128.tar.gz": (
@@ -29,9 +30,16 @@ OSS_CLI_ARCHIVES = {
     "tela-linux-x86_64-cu134.tar.gz": (
         "https://leonsun.oss-cn-beijing.aliyuncs.com/tela-linux-x86_64-cu134.tar.gz"
     ),
+    "tela-windows-x86_64-cu128.zip": (
+        "https://leonsun.oss-cn-beijing.aliyuncs.com/tela-windows-x86_64-cu128.zip"
+    ),
+    "tela-windows-x86_64-cu134.zip": (
+        "https://leonsun.oss-cn-beijing.aliyuncs.com/tela-windows-x86_64-cu134.zip"
+    ),
 }
 MAX_ARCHIVE_BYTES = 16 * 1024**3
-OSS_CLI_ARCHIVE_VERSION = "v0.5.24"
+OSS_CLI_ARCHIVE_VERSION = "v0.5.26"
+MAX_SOURCE_ARCHIVE_BYTES = 256 * 1024**2
 
 
 def _write_progress(state: str, downloaded: int = 0, total: int = 0) -> None:
@@ -83,14 +91,26 @@ def read_upstream(url: str, subject: str, limit: int) -> bytes:
 
 
 def prepare_installer(directory: Path) -> Path:
-    """Fetch the Gitee source mirror installer, with GitHub as a source fallback."""
+    """Fetch the pinned Tela source ZIP from OSS and extract only its installer."""
+    archive = read_upstream(TELA_SOURCE_ARCHIVE, "Tela v0.5.26 source ZIP", MAX_SOURCE_ARCHIVE_BYTES)
     try:
-        script = read_upstream(MAIN_INSTALLER, "Gitee main branch install.sh", 128 * 1024)
-    except OpsError:
-        print("WARN Tela source mirror unavailable; falling back to the official GitHub installer.", flush=True)
-        script = read_upstream(OFFICIAL_MAIN_INSTALLER, "official main branch install.sh", 128 * 1024)
-    if not script.startswith(b"#!/bin/sh") or b'REPO="sfumato-ai/tela"' not in script:
-        raise OpsError("Tela main branch install.sh has an unexpected format or repository.")
+        with zipfile.ZipFile(io.BytesIO(archive)) as source:
+            candidates = sorted(
+                (item for item in source.infolist()
+                 if not item.is_dir() and PurePosixPath(item.filename).name == "install.sh"
+                 and item.file_size <= 128 * 1024),
+                key=lambda item: (len(PurePosixPath(item.filename).parts), item.filename),
+            )
+            script = None
+            for item in candidates:
+                content = source.read(item)
+                if content.startswith(b"#!/bin/sh") and b'REPO="sfumato-ai/tela"' in content:
+                    script = content
+                    break
+    except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise OpsError("Tela v0.5.26 source ZIP is invalid or could not be read.") from exc
+    if script is None:
+        raise OpsError("Tela v0.5.26 source ZIP is missing the expected install.sh.")
     path = directory / "install.sh"
     path.write_bytes(script)
     return path

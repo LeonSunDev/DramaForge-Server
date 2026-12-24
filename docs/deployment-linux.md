@@ -12,14 +12,14 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-安装器创建或复用 `.venv`，初始化缺失的 `.env`、`config.yaml` 和 `models.yaml`，生成 API Key，准备数据目录，迁移数据库并执行诊断。Linux 首次使用 `--gpu` 时默认选择 `production`，监听地址默认为 `127.0.0.1:8766`。`--gpu` 还会检查 Tela CLI；没有兼容 CLI 时，在 Linux x86_64 的受支持 NVIDIA 驱动上优先从 Gitee Tela 源码镜像获取 `main/install.sh`，镜像不可用时回退到 GitHub。CUDA 归档优先从维护者的阿里云 OSS 镜像下载，失败时回退到 GitHub Releases；目前镜像包是 v0.5.24。下载阶段会显示已接收大小和可用的百分比。安装器接受 v0.5.24 和 v0.5.26；v0.5.26 使用 `--tela-version 0.5.26` 从 GitHub 下载。确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用该配置。H3 模型验收证据仍绑定 v0.5.24，v0.5.26 推理前需要重新实机验收。CLI 放在被 Git 忽略的 `tools/tela/` 下。用 `DF_INSTALL_PYTHON` 指定创建新虚拟环境的解释器。
+安装器创建或复用 `.venv`，初始化缺失的 `.env`、`config.yaml` 和 `models.yaml`，生成 API Key，准备数据目录，迁移数据库并执行诊断。Linux 首次使用 `--gpu` 时默认选择 `production`，监听地址默认为 `127.0.0.1:8766`。`--gpu` 还会检查 Tela CLI；没有兼容 CLI 时，从维护者的阿里云 OSS 镜像下载 Tela v0.5.26 源码 ZIP，并使用其中的 `install.sh` 安装 CLI。OSS 镜像提供 v0.5.26 的 Linux 和 Windows CLI 包；本服务按驱动选择 Linux cu128 或 cu134 包。下载阶段会显示已接收大小和可用的百分比。安装器接受 v0.5.24 和 v0.5.26。确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用该配置。模型验收证据绑定实际 CLI 版本，切换版本后必须重新实机验收。CLI 放在被 Git 忽略的 `tools/tela/` 下。用 `DF_INSTALL_PYTHON` 指定创建新虚拟环境的解释器。
 
-安装器不会安装 NVIDIA 驱动、CUDA Toolkit、PyTorch 或 ComfyUI，不会下载 H3、FL2VA、Ref2VA、Qwen3-VL、VAE、LoRA 或 SeedVR2 权重，也不会启动 `tela serve`。Tela v0.5.24/v0.5.26 的官方发布资源要求至少 CUDA 12.8 / R570；驱动报告 CUDA 13.0 及以上时至少需要 R580。构建选择仍交给 Tela 官方安装器。它不会移动、覆盖或删除现有模型目录和软链接。新建 Tela 与模型配置保持禁用，直到完成真实 GPU 验收。macOS 会跳过不支持的 GPU CLI 自动安装，CPU Mock 开发流程不受影响。
+安装器不会安装 NVIDIA 驱动、CUDA Toolkit、PyTorch 或 ComfyUI，不会下载 H3、FL2VA、Ref2VA、Qwen3-VL、VAE、LoRA 或 SeedVR2 权重，也不会启动 `tela serve`。Tela v0.5.24/v0.5.26 的官方发布资源要求至少 CUDA 12.8 / R570；驱动报告 CUDA 13.0 及以上时至少需要 R580。构建选择仍交给 Tela 安装器。输入模型挂载目录时，安装器会在项目 `model/` 内创建文件软链接；原权重保留在挂载目录。新建 Tela 与模型配置保持禁用，直到完成真实 GPU 验收。macOS 会跳过不支持的 GPU CLI 自动安装，CPU Mock 开发流程不受影响。
 
 ```bash
 bash scripts/install.sh --gpu \
   --storage-root /data/dramaforge \
-  --model-root model \
+  --model-mount /mnt/models \
   --port 8766 \
   --start
 ```
@@ -29,7 +29,8 @@ bash scripts/install.sh --gpu \
 | 参数 | 用途 |
 | --- | --- |
 | `--gpu` / `--dev` | 安装 NVML 或开发依赖，可同时使用。 |
-| `--storage-root PATH` / `--model-root PATH` | 设置本地数据根和模型根。相对路径以项目目录为基准。 |
+| `--storage-root PATH` | 设置本地数据根。相对路径以项目目录为基准。 |
+| `--model-mount PATH` | 可选的现有模型挂载目录。安装器递归查找配置中的文件，在项目 `model/` 下按类别创建软链接；省略时交互询问，回车跳过。 |
 | `--tela-bin PATH` | 优先选择已安装的 Tela 可执行文件，也可传入 PATH 命令。路径必须通过版本与帮助检查，无效时安装失败。 |
 | `--install-tela` | 允许在检测到不兼容 CLI 时安装独立的 latest CLI。可用 `--tela-version VERSION` 指定版本，不会覆盖原有二进制。 |
 | `--skip-tela` | 跳过自动下载和安装，仅完成基础服务安装。 |
@@ -37,15 +38,17 @@ bash scripts/install.sh --gpu \
 | `--tela-install-dir PATH` | 设置 Tela 安装前缀。默认 `tools/tela/`；另一个版本会使用独立前缀。 |
 | `--host HOST` / `--port PORT` / `--environment ENV` | 设置监听地址、端口和运行环境。 |
 | `--start` | 安装成功后后台启动服务，并核验同一托管实例的 `/health` 和 `/ready`。已有的健康实例会复用。 |
-| `--non-interactive` / `--show-key` | 前者禁止自动展示新生成的密钥，后者显式展示当前有效密钥。 |
+| `--non-interactive` / `--show-key` | 前者跳过交互询问并隐藏新生成的密钥，后者显式展示当前有效密钥。 |
 | `--check` / `--help` | 使用现有虚拟环境做只读诊断，或查看帮助。检查不会下载、安装或改写配置。 |
 
 ## 配置、安全与验收
 
 - 进程环境变量优先于 `.env`，后者优先于 YAML。默认读取项目内的 `config.yaml`，可通过进程环境中的 `DF_CONFIG_FILE` 指向其他 YAML。安装参数用于初始化新配置。若与现有有效值冲突，先明确编辑对应设置再重试。
-- 安装器保留现有配置和密钥，并将项目的 `.env` 设为 `0600`。有效的环境变量或 YAML 密钥继续生效。已有配置只含示例密钥时，需先换成独立密钥。首次交互安装可以显示一次新密钥。重复安装和非交互安装只在显式传入 `--show-key` 时显示完整密钥。
+- 安装器保留现有密钥，并将项目的 `.env` 设为 `0600`。有效的环境变量或 YAML 密钥继续生效。已有配置只含示例密钥时，需先换成独立密钥。首次交互安装可以显示一次新密钥。重复安装和非交互安装只在显式传入 `--show-key` 时显示完整密钥。
+- 模型根目录使用项目内的 `model/`。提供挂载路径后，安装器将挂载目录登记为允许的权重来源，并按配置文件名创建软链接。旧的项目 `model` 若为目录软链接，会先保留为 `.model-link-backup-*`。本地 `models.yaml` 中未启用且未验收的旧路径会转换为类别路径，原文件备份为 `models.yaml.bak-*`；已启用或已验收的旧配置需手动迁移。进程中已有的 `DF_TELA__MODEL_ROOT` 和 `DF_TELA__MODEL_ALLOWED_ROOTS` 会优先于 `.env`，重启前请清除冲突的导出值。
+- 安装器还会按文件名查找 Pika H3 Flex、LightX2V Turbo 8-Step 768p、AnyFlow 2、MMH3 RealismSlider V1、pi-H3 1.5、CodecOPSD 和 TaoMate-RefVSR 权重。找到后链接到 `model/loras/`，并写入 `model/h3-lora-catalog.json`。未找到的可选权重直接跳过。识别依赖文件名中的模型标记，无法识别的文件可手动配置。该清单仅表示文件已发现；Pika 和 LightX2V 的现有预设仍使用 `models.yaml` 指定的文件。其他方案需要核对采样、解码或压缩流程并完成适配与实机验收后才能使用。
 - 数据根下包含 `database/`、`assets/`、`temp/`、`jobs/`、`logs/`、`runtime/` 和 `backups/`。资产和临时目录须在同一本地文件系统。后台日志位于 `logs/server.log`，诊断报告保存在 `runtime/diagnostics/install-*/tela-capabilities.json`。
-- Tela 检测顺序为显式 `--tela-bin`、配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela`、项目管理目录。每个候选必须可执行，并成功回答版本、主帮助和 `render --help`。安装检查接受 v0.5.24 和 v0.5.26。无 CLI 时 `--gpu` 优先从 Gitee 源码镜像获取 `main/install.sh`，网络失败时回退到 GitHub；CUDA 归档优先从维护者 OSS 镜像下载，失败时回退到官方 GitHub Releases。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用。当前 H3 模型验收目标为 v0.5.24，v0.5.26 推理前需重新验收。若已有其他版本的 CLI，安装器不会自动覆盖；可明确传入 `--install-tela` 安装分离版本。
+- Tela 检测顺序为显式 `--tela-bin`、配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela`、项目管理目录。每个候选必须可执行，并成功回答版本、主帮助和 `render --help`。安装检查接受 v0.5.24 和 v0.5.26。无 CLI 时，安装器从维护者 OSS 获取 Tela v0.5.26 源码 ZIP；CLI 压缩包在 OSS 有对应版本时优先从 OSS 下载，失败时回退到官方 GitHub Releases。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用。模型验收证据绑定实际 CLI 版本，切换版本后需重新验收。若已有其他版本的 CLI，安装器不会自动覆盖；可明确传入 `--install-tela` 安装分离版本。
 - 诊断结果按 `PASS`、`WARN`、`FAIL` 和 `NOT VERIFIED` 报告。缺少 Tela、GPU 或权重时，基础服务可使用 `--skip-tela` 安装。Tela 版本和帮助检查不会执行推理，也不会调用 `tela serve`。真实推理需要本机 NVIDIA 驱动、Tela CLI 和自行准备的权重，完成 [H3 实机验收](phase2-acceptance.md)后再启用模型。驱动或 CUDA 不兼容、网络失败、安装器返回非零状态时，`--gpu` 安装以非零状态退出。
 - 服务默认仅在回环地址监听。需要远程连接时，先配置 TLS 和访问限制。业务接口使用 `Authorization: Bearer <API Key>`。
 

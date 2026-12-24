@@ -25,6 +25,8 @@ backups/
 weights/
 /models/
 /model/
+/.model-link-backup-*
+/models.yaml.bak-*
 /tools/
 *.tmp
 *.safetensors

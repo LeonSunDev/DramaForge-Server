@@ -131,6 +131,103 @@ def persist_tela_executable(config: Settings, executable: Path) -> Settings:
     return load_settings()
 
 
+def allow_model_mount(config: Settings, mount: Path, model_root: Path) -> Settings:
+    """Persist the project model root and the trusted external mount."""
+    import json
+    from io import StringIO
+
+    from dotenv.parser import parse_stream
+
+    mount = mount.resolve(strict=True)
+    if mount == Path("/") or any(ord(char) < 32 for char in str(mount)) or "${" in str(mount):
+        raise OpsError("Choose a dedicated model directory with a path safe for .env.")
+    extra = () if mount == model_root.resolve() else (mount,)
+    roots = tuple(dict.fromkeys((*config.tela.model_allowed_roots, *extra)))
+    env_path = Path(".env")
+    if env_path.is_symlink() or not env_path.is_file():
+        raise OpsError(".env must be a regular file to register a model mount.")
+    current = env_path.read_text(encoding="utf-8")
+    bindings = list(parse_stream(StringIO(current)))
+    value = json.dumps([str(root) for root in roots], ensure_ascii=False)
+    values = {"DF_TELA__MODEL_ROOT": "model", "DF_TELA__MODEL_ALLOWED_ROOTS": value}
+    assignments = {
+        key: f"{key}='{entry.replace(chr(92), chr(92) * 2).replace(chr(39), chr(92) + chr(39))}'\n"
+        for key, entry in values.items()
+    }
+    seen = {((binding.key or "").upper()) for binding in bindings}
+    content = "".join(assignments.get((binding.key or "").upper(), binding.original.string) for binding in bindings)
+    for key, assignment in assignments.items():
+        if key not in seen:
+            content += ("" if not content or content.endswith("\n") else "\n") + assignment
+    fd, raw = tempfile.mkstemp(prefix=".env.models-", dir=Path.cwd())
+    temporary = Path(raw)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.chmod(0o600)
+        os.replace(temporary, env_path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+    # The installer and a service started by --start must see the same roots.
+    os.environ.update(values)
+    return config.model_copy(update={"tela": config.tela.model_copy(update={
+        "model_root": model_root, "model_allowed_roots": roots,
+    })})
+
+
+def configure_model_mount(config: Settings, args: argparse.Namespace) -> Settings:
+    from app.engines.tela.models.catalog import load_model_profiles
+    from app.ops.model_mount import link_mounted_models, normalize_legacy_model_paths, prepare_model_directory
+
+    mount = args.model_mount
+    if mount is None and not args.non_interactive and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            entered = input("Existing model mount path (press Enter to skip): ").strip()
+        except EOFError:
+            entered = ""
+        if entered:
+            mount = Path(entered)
+    if mount is None:
+        print("INFO No model mount provided; skipping model links.", flush=True)
+        return config
+    try:
+        mount = mount.expanduser().resolve(strict=True)
+        if not mount.is_dir():
+            raise NotADirectoryError(mount)
+        model_root = Path(__file__).resolve().parents[2] / "model"
+        profiles = load_model_profiles(config.tela.models_file)
+        if (config.tela.model_root != model_root or model_root.is_symlink()) and any(
+            model.enabled or model.verification is not None for model in profiles.values()
+        ):
+            raise OpsError("Move enabled or verified profiles to the project model root manually before linking.")
+        backup = normalize_legacy_model_paths(config.tela.models_file)
+        if backup:
+            print(f"INFO Normalized model paths; original config backed up to {backup}.", flush=True)
+        link_backup = prepare_model_directory(model_root)
+        if link_backup:
+            print(f"INFO Previous model symlink preserved at {link_backup}.", flush=True)
+        config = allow_model_mount(config, mount, model_root)
+        result = link_mounted_models(mount, model_root, config.tela.models_file)
+    except (OSError, RuntimeError, OpsError) as exc:
+        detail = str(exc) if isinstance(exc, OpsError) else type(exc).__name__
+        print(f"WARN Could not link model mount ({detail}); continuing installation.", flush=True)
+        return config
+    for label in result.linked:
+        print(f"PASS Linked model/{label}", flush=True)
+    for label in result.already_present:
+        print(f"PASS Model already present: {label}", flush=True)
+    for label in result.discovered_loras:
+        print(f"INFO H3 LoRA catalog: {label}", flush=True)
+    for label in result.missing:
+        print(f"WARN Model not found in mount: {label}", flush=True)
+    for detail in (*result.conflicts, *result.ambiguous, *result.scan_errors):
+        print(f"WARN Model mount: {detail}", flush=True)
+    return config
+
+
 def summary(
     config: Settings,
     runtime: Runtime,
@@ -259,6 +356,8 @@ def install(args: argparse.Namespace) -> None:
     ensure_ffmpeg(load_settings(), stage)
     stage("Initializing configuration and checking media tools")
     config, created_key = initialize(args)
+    stage("Checking optional model mount")
+    config = configure_model_mount(config, args)
     stage("Detecting and validating Tela CLI")
     try:
         tela = select_tela(config, args)

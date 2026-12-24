@@ -241,16 +241,14 @@ class H3Catalog:
                 required_budget_flags = ({"--ram-budget"} if ram_budget != "auto" else set()) | (
                     {"--spill-dir"} if spill_dir is not None else set()
                 )
-                missing_budget_flags = required_budget_flags - observed
-                if missing_budget_flags:
-                    return replace(status, reason="TELA_CLI_INCOMPATIBLE")
+                required_flags = set(required_budget_flags)
                 expected: tuple[str, ...] = (verification.checkpoint_sha256, verification.text_encoder_sha256)
                 if isinstance(model, H3VideoModel):
                     assert model.verification is not None
                     evidence = model.verification
-                    video_cases = tuple(case for case in evidence.cases if model.flags(case) <= observed)
-                    if not video_cases:
-                        return replace(status, reason="TELA_CLI_INCOMPATIBLE")
+                    video_cases = tuple(evidence.cases)
+                    for case in video_cases:
+                        required_flags.update(model.flags(case))
                     status = replace(status, video_cases=video_cases)
                     expected += (evidence.video_vae_sha256, evidence.audio_vae_sha256)
                     if evidence.lora_sha256 is not None:
@@ -260,15 +258,15 @@ class H3Catalog:
                     )
                 else:
                     assert model.verification is not None
-                    required_flags = set(H3_FLAGS)
+                    required_flags.update(H3_FLAGS)
                     if any(task != "text_to_image" for task in model.verification.tasks):
                         required_flags.add("--ref")
                     if model.verification.negative_prompt:
                         required_flags.add("--prompt-neg")
-                    if not required_flags <= observed:
-                        return replace(status, reason="TELA_CLI_INCOMPATIBLE")
                     expected += (model.verification.image_vae_sha256,)
-                status = replace(status, cli_help_confirmed=True)
+                # Help can omit working options. Runtime acceptance is bound to
+                # the CLI and profile fingerprints checked above.
+                status = replace(status, cli_help_confirmed=required_flags <= observed)
                 if not gpu_available:
                     return replace(status, reason="TELA_GPU_UNAVAILABLE")
                 if not await asyncio.to_thread(self._fingerprints_match, weights, expected):

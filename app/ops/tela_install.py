@@ -146,7 +146,7 @@ def _run_with_progress(command: list[str], *, cwd: Path, env: dict[str, str], ti
             command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
     except OSError as exc:
-        raise OpsError(f"Official Tela main branch installer could not start ({type(exc).__name__}).") from None
+        raise OpsError(f"Tela source ZIP installer could not start ({type(exc).__name__}).") from None
 
     started = time.monotonic()
     emitted = 0
@@ -161,7 +161,7 @@ def _run_with_progress(command: list[str], *, cwd: Path, env: dict[str, str], ti
             process.kill()
             output, _ = process.communicate()
             _emit_bytes(output or b"", emitted)
-            raise OpsError(f"Official Tela main branch installer timed out after {int(timeout)} seconds.")
+            raise OpsError(f"Tela source ZIP installer timed out after {int(timeout)} seconds.")
         try:
             output, _ = process.communicate(timeout=min(5, remaining))
         except subprocess.TimeoutExpired as exc:
@@ -308,7 +308,7 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
             work = Path(raw_work)
             metadata = work / "release"
             metadata.mkdir(mode=0o700)
-            stage("Fetching official Tela main branch installer")
+            stage("Fetching Tela v0.5.26 source ZIP from Alibaba OSS")
             installer = prepare_installer(metadata)
             stage_prefix = work / "prefix"
             wrapper_bin = work / "bin"
@@ -346,12 +346,12 @@ def _run_official_installer(version: str, prefix: Path, config: Settings) -> tup
                 detail = (completed.stderr or completed.stdout).strip().splitlines()[-1:]
                 suffix = f" Details: {detail[0][:240]}" if detail else ""
                 raise OpsError(
-                    f"Official Tela main branch installer failed with exit code {completed.returncode}.{suffix} "
+                    f"Tela source ZIP installer failed with exit code {completed.returncode}.{suffix} "
                     "Use --skip-tela to install only the base service."
                 )
             executable = stage_prefix / "bin/tela"
             if not executable.is_file() or not os.access(executable, os.X_OK):
-                raise OpsError("Official Tela main branch installer exited successfully but did not create bin/tela.")
+                raise OpsError("Tela source ZIP installer exited successfully but did not create bin/tela.")
             try:
                 report = _probe(config, executable)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -412,14 +412,14 @@ def select(config: Settings, args: Any, *, read_only: bool = False) -> TelaSelec
     if args.tela_install_dir is None and prefix.exists() and any(prefix.iterdir()):
         name = "tela-main" if version == DEFAULT_TELA_VERSION else f"tela-v{version}"
         prefix = Path.cwd() / "tools" / name
-    stage("Downloading official Tela main branch installer and latest CLI")
+    stage("Downloading Tela source ZIP and CLI archive")
     try:
         executable, report = _run_official_installer(version, prefix, config)
     except OpsError as exc:
         raise OpsError(f"Tela Installation Failed: {exc} Use --skip-tela for base service setup.") from None
     actual = str(report["version"])
     return TelaSelection(
-        "Installed", executable, actual, _compatibility(report), "official main branch installer",
+        "Installed", executable, actual, _compatibility(report), "Alibaba OSS v0.5.26 source ZIP",
         f"NVIDIA driver {driver}; reported CUDA {cuda}; GPU {gpu}", driver, gpu,
     )
 

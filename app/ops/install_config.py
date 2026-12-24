@@ -104,7 +104,7 @@ def service_example(base: Settings, args: argparse.Namespace) -> str:
         raise OpsError("The storage path cannot be represented as a SQLite URL. Choose a different path.")
     values["tela"].update(
         executable=canonical_executable(args.tela_bin if args.tela_bin is not None else base.tela.executable),
-        model_root=str((args.model_root or base.tela.model_root).resolve()),
+        model_root="model",
         models_file=str(MODELS),
     )
     return str(yaml.safe_dump(values, sort_keys=False))
@@ -196,10 +196,6 @@ def initialize(args: argparse.Namespace) -> tuple[Settings, bool]:
             planned_env = stage(ENV, text)
         config = load_settings(yaml_path=planned_yaml, env_file=planned_env)
         validate_choices(config, args)
-        default_model_root = Path(__file__).resolve().parents[2] / "model"
-        if config.tela.model_root == default_model_root:
-            config.tela.model_root.mkdir(parents=True, exist_ok=True)
-
         planned_models = config.tela.models_file
         if not os.path.lexists(MODELS):
             vram_budget = initial_vram_budget()
