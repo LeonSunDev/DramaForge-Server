@@ -135,8 +135,11 @@ def normalize_legacy_model_paths(models_file: Path | None) -> Path | None:
         changed = len(replacements) != before or any(
             isinstance(value, str) and value in replacements for value in values
         )
-        if changed and (row.get("enabled") or row.get("verification") is not None):
-            raise OpsError("Legacy paths belong to an enabled or verified profile; preserve it and migrate it manually.")
+        if changed and row.get("verification") is not None:
+            raise OpsError(
+                f"Verified profile {row.get('id', '<unknown>')} uses legacy paths. "
+                "Migrate its paths and repeat acceptance before linking."
+            )
     if not replacements:
         return None
     if models_file.is_symlink() or models_file.resolve() != Path("models.yaml").resolve():

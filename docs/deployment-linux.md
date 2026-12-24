@@ -45,7 +45,7 @@ bash scripts/install.sh --gpu \
 
 - 进程环境变量优先于 `.env`，后者优先于 YAML。默认读取项目内的 `config.yaml`，可通过进程环境中的 `DF_CONFIG_FILE` 指向其他 YAML。安装参数用于初始化新配置。若与现有有效值冲突，先明确编辑对应设置再重试。
 - 安装器保留现有密钥，并将项目的 `.env` 设为 `0600`。有效的环境变量或 YAML 密钥继续生效。已有配置只含示例密钥时，需先换成独立密钥。首次交互安装可以显示一次新密钥。重复安装和非交互安装只在显式传入 `--show-key` 时显示完整密钥。
-- 模型根目录使用项目内的 `model/`。提供挂载路径后，安装器将挂载目录登记为允许的权重来源，并按配置文件名创建软链接。旧的项目 `model` 若为目录软链接，会先保留为 `.model-link-backup-*`。本地 `models.yaml` 中未启用且未验收的旧路径会转换为类别路径，原文件备份为 `models.yaml.bak-*`；已启用或已验收的旧配置需手动迁移。进程中已有的 `DF_TELA__MODEL_ROOT` 和 `DF_TELA__MODEL_ALLOWED_ROOTS` 会优先于 `.env`，重启前请清除冲突的导出值。
+- 模型根目录使用项目内的 `model/`。提供挂载路径后，安装器将挂载目录登记为允许的权重来源，并按配置文件名创建软链接。旧的项目 `model` 若为目录软链接，会先保留为 `.model-link-backup-*`。本地 `models.yaml` 中尚未验收的旧路径会转换为类别路径，原文件备份为 `models.yaml.bak-*`；已验收且需要修改路径的配置需手动迁移并重新验收。进程中已有的 `DF_TELA__MODEL_ROOT` 和 `DF_TELA__MODEL_ALLOWED_ROOTS` 会优先于 `.env`，重启前请清除冲突的导出值。
 - 安装器还会按文件名查找 Pika H3 Flex、LightX2V Turbo 8-Step 768p、AnyFlow 2、MMH3 RealismSlider V1、pi-H3 1.5、CodecOPSD 和 TaoMate-RefVSR 权重。找到后链接到 `model/loras/`，并写入 `model/h3-lora-catalog.json`。未找到的可选权重直接跳过。识别依赖文件名中的模型标记，无法识别的文件可手动配置。该清单仅表示文件已发现；Pika 和 LightX2V 的现有预设仍使用 `models.yaml` 指定的文件。其他方案需要核对采样、解码或压缩流程并完成适配与实机验收后才能使用。
 - 数据根下包含 `database/`、`assets/`、`temp/`、`jobs/`、`logs/`、`runtime/` 和 `backups/`。资产和临时目录须在同一本地文件系统。后台日志位于 `logs/server.log`，诊断报告保存在 `runtime/diagnostics/install-*/tela-capabilities.json`。
 - Tela 检测顺序为显式 `--tela-bin`、配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela`、项目管理目录。每个候选必须可执行，并成功回答版本、主帮助和 `render --help`。安装检查接受 v0.5.24 和 v0.5.26。无 CLI 时，安装器从维护者 OSS 获取 Tela v0.5.26 源码 ZIP；CLI 压缩包在 OSS 有对应版本时优先从 OSS 下载，失败时回退到官方 GitHub Releases。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，服务和诊断共用。模型验收证据绑定实际 CLI 版本，切换版本后需重新验收。若已有其他版本的 CLI，安装器不会自动覆盖；可明确传入 `--install-tela` 安装分离版本。

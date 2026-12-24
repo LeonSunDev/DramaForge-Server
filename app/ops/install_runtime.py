@@ -179,7 +179,6 @@ def allow_model_mount(config: Settings, mount: Path, model_root: Path) -> Settin
 
 
 def configure_model_mount(config: Settings, args: argparse.Namespace) -> Settings:
-    from app.engines.tela.models.catalog import load_model_profiles
     from app.ops.model_mount import link_mounted_models, normalize_legacy_model_paths, prepare_model_directory
 
     mount = args.model_mount
@@ -198,11 +197,8 @@ def configure_model_mount(config: Settings, args: argparse.Namespace) -> Setting
         if not mount.is_dir():
             raise NotADirectoryError(mount)
         model_root = Path(__file__).resolve().parents[2] / "model"
-        profiles = load_model_profiles(config.tela.models_file)
-        if (config.tela.model_root != model_root or model_root.is_symlink()) and any(
-            model.enabled or model.verification is not None for model in profiles.values()
-        ):
-            raise OpsError("Move enabled or verified profiles to the project model root manually before linking.")
+        # Changing the root alone leaves relative profile paths and their
+        # fingerprints unchanged. Path migrations are checked separately.
         backup = normalize_legacy_model_paths(config.tela.models_file)
         if backup:
             print(f"INFO Normalized model paths; original config backed up to {backup}.", flush=True)
@@ -215,6 +211,7 @@ def configure_model_mount(config: Settings, args: argparse.Namespace) -> Setting
         detail = str(exc) if isinstance(exc, OpsError) else type(exc).__name__
         print(f"WARN Could not link model mount ({detail}); continuing installation.", flush=True)
         return config
+    print(f"PASS Project model root: {config.tela.model_root} (source: {mount})", flush=True)
     for label in result.linked:
         print(f"PASS Linked model/{label}", flush=True)
     for label in result.already_present:
