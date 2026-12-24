@@ -102,7 +102,7 @@ def prepare_model_directory(root: Path) -> Path | None:
 
 
 def normalize_legacy_model_paths(models_file: Path | None) -> Path | None:
-    """Move old source-specific paths to category paths for unverified local profiles."""
+    """Move old source-specific paths to category paths for local profiles."""
     if models_file is None:
         return None
     text = models_file.read_text(encoding="utf-8")
@@ -119,7 +119,6 @@ def normalize_legacy_model_paths(models_file: Path | None) -> Path | None:
             replacements[value] = f"{category}/{path.name}"
 
     for row in data.get("models", []):
-        before = len(replacements)
         for key, category in (
             ("checkpoint", "diffusion_models"), ("text_encoder", "text_encoders"),
             ("video_vae", "vae"), ("audio_vae", "vae"), ("lora", "loras"),
@@ -128,18 +127,6 @@ def normalize_legacy_model_paths(models_file: Path | None) -> Path | None:
         add((row.get("settings") or {}).get("image_vae_path"), "vae")
         for lora in row.get("additional_loras") or []:
             add(lora.get("path"), "loras")
-        # A repeated path can already be in replacements from an earlier profile.
-        values = [row.get(key) for key in ("checkpoint", "text_encoder", "video_vae", "audio_vae", "lora")]
-        values.append((row.get("settings") or {}).get("image_vae_path"))
-        values.extend(lora.get("path") for lora in row.get("additional_loras") or [])
-        changed = len(replacements) != before or any(
-            isinstance(value, str) and value in replacements for value in values
-        )
-        if changed and row.get("verification") is not None:
-            raise OpsError(
-                f"Verified profile {row.get('id', '<unknown>')} uses legacy paths. "
-                "Migrate its paths and repeat acceptance before linking."
-            )
     if not replacements:
         return None
     if models_file.is_symlink() or models_file.resolve() != Path("models.yaml").resolve():

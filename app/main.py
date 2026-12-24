@@ -159,7 +159,7 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
 
         def execution_state(rows: list[dict[str, Any]]) -> str:
             return 'available' if any(row['availability'] == 'available' for row in rows) else (
-                'unverified' if rows else 'not_implemented'
+                'unavailable' if rows else 'not_implemented'
             )
         return {
             'engines': registry.names(),
@@ -183,8 +183,8 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
                 'seedvr2': 'not_implemented',
             },
             'validation': {
-                'gpu_hardware': 'operator_verified' if h3_available else 'not_verified',
-                'tela_integration': 'operator_verified' if h3_available else 'not_verified',
+                'gpu_hardware': 'detected' if sample.nvml_available and sample.devices else 'unavailable',
+                'tela_integration': 'configured' if h3_available else 'unavailable',
             },
         }
     async def present_tela(h3_models: list[dict[str, Any]]) -> dict[str, Any]:
@@ -194,7 +194,7 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
         if h3_models:
             status['operation_mapping'] = 'implemented'
         if any(row['availability'] == 'available' for row in h3_models):
-            status.update(available=True, status='available', reason=None, runtime_inference='operator_verified')
+            status.update(available=True, status='available', reason=None, runtime_inference='not_tracked')
         return status
 
     @app.get('/v1/engines/tela/status', dependencies=[Depends(require_auth)])

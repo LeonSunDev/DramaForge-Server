@@ -76,7 +76,7 @@ def persist_tela_executable(config: Settings, executable: Path) -> Settings:
     if config.tela.enabled:
         if configured == executable:
             return config
-        print("WARN Tela is enabled; preserving its existing executable and model verification configuration.")
+        print("INFO Tela is enabled; preserving its configured executable.")
         return config
     for name in ("DF_TELA__EXECUTABLE", "DF_TELA"):
         if name in os.environ and name.upper() == "DF_TELA__EXECUTABLE":
@@ -297,7 +297,7 @@ def summary(
         "NVIDIA Driver": driver or "Not Available",
         "Model Root": str(config.tela.model_root),
         "Tela Engine Enabled": config.tela.enabled,
-        "Inference Status": "Pending Hardware Verification",
+        "Inference Status": "Not tracked",
         "Database revision": revision,
         "Storage directory": str(runtime.root),
         "Configuration file": str(configuration_file().resolve()),

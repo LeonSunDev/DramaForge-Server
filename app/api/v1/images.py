@@ -75,16 +75,10 @@ async def submit_image(
         ) else "Requested dimensions, steps, CFG or reference count exceed the configured model limits"
         raise image_error(422, "INVALID_IMAGE_PARAMETERS", message) from exc
     state = await catalog.status(profile)
-    if not state.available or profile.verification is None:
-        code = state.reason or "TELA_CAPABILITY_UNVERIFIED"
+    if not state.available:
+        code = state.reason or "TELA_NOT_CONFIGURED"
         raise image_error(503 if code == "TELA_GPU_UNAVAILABLE" else 409, code, "H3 Image model is unavailable")
     task = body.task_type()
-    if (
-        task not in profile.verification.tasks
-        or (body.negative_prompt and not profile.verification.negative_prompt)
-        or not profile.verification.permits(task, len(body.reference_asset_ids), parameters.model_dump(exclude_none=True))
-    ):
-        raise image_error(409, "TELA_CAPABILITY_UNVERIFIED", "This image operation has no matching hardware verification")
     await check_image_inputs(sessions, storage_root, profile, body.reference_asset_ids)
     identity = body.model_dump(mode="json", exclude_none=True, exclude={"model_id", "reference_asset_ids"})
     if body.seed == -1:

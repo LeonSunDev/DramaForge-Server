@@ -14,7 +14,7 @@ Phase 2.3 在现有 Tela CLI 执行器上接入 FL2VA 和 Ref2VA。默认示例�
 | `first_last_frame` | FL2VA | 同时传入两个参数，可复用同一图片资产 |
 | `reference_to_video` | Ref2VA | `reference_asset_ids` 和可选 `reference_video_asset_ids` → 重复 `--ref`，同类保持提交顺序，先图后视频 |
 
-FL2VA 的三个帧条件模式也可以带普通参考输入：在同一个请求中保留对应 `mode` 和首/尾帧 asset ID，再加入 `reference_asset_ids`（或已启用的 `reference_video_asset_ids`）。服务会把帧条件映射到 `--first-frame` / `--last-frame`，把普通参考按顺序重复映射到 `--ref`。此组合由 Tela v0.5.24 CLI 支持。配置的参考数量上限和 `verification.cases` 必须覆盖实际组合，例如 `first_last_frame` + `image_references: 2`；未验收的组合不会出现在 `available_cases`，也不会提交到 CLI。首帧/尾帧图片不能重复作为普通图片参考。默认 FL2VA 示例开放最多 3 张图片参考、暂不开放参考视频。
+FL2VA 的三个帧条件模式也可以带普通参考输入：在同一个请求中保留对应 `mode` 和首/尾帧 asset ID，再加入 `reference_asset_ids`（或已启用的 `reference_video_asset_ids`）。服务会把帧条件映射到 `--first-frame` / `--last-frame`，把普通参考按顺序重复映射到 `--ref`。此组合由 Tela v0.5.24 CLI 支持。参考数量由模型配置的限额控制。首帧/尾帧图片不能重复作为普通图片参考。默认 FL2VA 示例开放最多 3 张图片参考、暂不开放参考视频。
 
 服务器复制经验证的图像和媒体文件原始字节。Tela 会按画布宽高比裁剪关键帧，也可能缩放参考图以适配内部限制。预设由服务端绑定。基础版用 Euler、无 LoRA、`--shift 6/3` 和 `--steps`。LightX2V 使用 Euler、8 步、CFG 1、`--shift 6/3` 和固定 Knots。Pika 使用 LCM、6 步、CFG 1、`--shift 12/3` 和对应 Knots。蒸馏配置只传 `--knots`，客户端可提交与预设一致的步数和采样器。负向提示词只开放给已单独验收的基础配置，且 CFG 大于 1。
 
@@ -37,7 +37,7 @@ CLI 使用独立 argv，由子进程读取 attempt 内的提示词文件。输�
 }
 ```
 
-视频 LoRA 通过模型配置中的 `additional_loras` allowlist 管理，不接受请求直接传路径。每项配置 `id`、`name`、受控目录中的绝对 `path` 和 `strength`（大于 0、最多 4）；请求中的 `lora_ids` 按数组顺序附加多个 `--lora <path>:<strength>:fold`。原有预设 LoRA 保持固定并先加载。`GET /v1/models/{id}` 返回已验收的 `available_loras` 和精确的 `available_lora_combinations`；未列入 `verification.cases` 的组合会被拒绝。验证记录需为每个配置的附加 LoRA 提供 `additional_lora_sha256s`，并用 `lora_ids` 记录每个通过实机验收的堆叠组合。
+视频 LoRA 通过模型配置中的 `additional_loras` allowlist 管理，不接受请求直接传路径。每项配置 `id`、`name`、受控目录中的绝对 `path` 和 `strength`（大于 0、最多 4）；请求中的 `lora_ids` 按数组顺序附加多个 `--lora <path>:<strength>:fold`。原有预设 LoRA 保持固定并先加载。`GET /v1/models/{id}` 返回配置的 `available_loras`。请求可按顺序选择配置中的 LoRA，组合由模型参数校验。
 
 模型配置示例：
 
@@ -63,7 +63,7 @@ curl -fsS "$base/v1/videos/generations" \
   -d '{"model_id":"h3-fl2va-int8","mode":"text_to_video","prompt":"湖面泛起微波","width":768,"height":512,"frames":73,"seed":42,"audio_mode":"none"}'
 ```
 
-查询 `GET /v1/jobs/{id}`、`/attempts`、`/logs`，下载 `/content`，取消和重试用 `POST /cancel` 或 `POST /retry` 的任务子路径。目录与能力接口分开列出已配置模式及 `available_cases`。已验证的组合按模式、参考图数、参考视频数、音频模式及是否使用负向提示词区分。
+查询 `GET /v1/jobs/{id}`、`/attempts`、`/logs`，下载 `/content`，取消和重试用 `POST /cancel` 或 `POST /retry` 的任务子路径。目录与能力接口分开列出已配置模式及 `available_cases`。`available_cases` 展示各模式的基础组合，实际请求按配置限额校验。
 
 结果登记前运行结构检查，要求 H.264 MP4 包含一个普通视频流，校验宽高、24 fps、精确帧数和视频流时长。缺少容器帧数时通过有超时限制的 ffprobe 计数。时长允许一帧加 1 ms 容差。音轨存在时记录编码、采样率、声道、音视频起点和终点差（流时间戳可用时）。这些数据描述容器时间轴；画质、人物一致性和口型同步由实机人工验收。
 

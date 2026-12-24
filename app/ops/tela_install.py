@@ -219,8 +219,8 @@ def find_installed(config: Settings, args: Any) -> TelaSelection | None:
             explicit = _check_candidate(config, args.tela_bin)
             if explicit is None or explicit[0] != active_executable:
                 raise OpsError(
-                    "Tela is enabled with existing model verification. The installer will not switch its "
-                    "executable; review the CLI and model records before changing it."
+                    "Tela is enabled. The installer will preserve its configured executable; "
+                    "change the configuration explicitly to select another executable."
                 )
         return TelaSelection(
             "Reused", active_executable, str(active_report["version"]),

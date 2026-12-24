@@ -21,7 +21,7 @@ Self-hosted, local-first inference for DramaForge Desktop and any application th
 
 DramaForge-Server exposes local image and video inference through an authenticated HTTP API. Clients can upload source media, submit long-running jobs, monitor progress, and download validated results. A persistent queue and exclusive GPU leases coordinate inference on a single server. The service provides infrastructure for animation, motion comics, short dramas, and other video production workflows.
 
-DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. When no Tela CLI is found, the Linux GPU installer fetches Tela's v0.5.26 source ZIP from the maintainer's Alibaba OSS mirror and uses its `install.sh`; it then gets the selected cu128/cu134 CLI archive from the OSS mirror when available, falling back to GitHub Releases. The OSS mirror provides v0.5.26 Linux and Windows packages; this server installer uses the Linux archive. Installed CLI versions v0.5.24 and v0.5.26 pass the installer checks. H3 model acceptance evidence is tied to the exact tested CLI, weights, and GPU, so inference requires fresh hardware acceptance after a version change. The installer saves the verified absolute executable path to `.env` as `DF_TELA__EXECUTABLE`. An existing incompatible CLI is left in place. The installer never downloads model weights or starts `tela serve`. The service has no dependency on a separate Tela Server. Desktop integration is planned, and other clients can already use the HTTP API.
+DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. When no Tela CLI is found, the Linux GPU installer fetches Tela's v0.5.26 source ZIP from the maintainer's Alibaba OSS mirror and uses its `install.sh`; it then gets the selected cu128/cu134 CLI archive from the OSS mirror when available, falling back to GitHub Releases. The OSS mirror provides v0.5.26 Linux and Windows packages; this server installer uses the Linux archive. Installed CLI versions v0.5.24 and v0.5.26 pass the installer checks. Hardware acceptance is optional for inference. The installer saves the verified absolute executable path to `.env` as `DF_TELA__EXECUTABLE`. An existing incompatible CLI is left in place. The installer never downloads model weights or starts `tela serve`. The service has no dependency on a separate Tela Server. Desktop integration is planned, and other clients can already use the HTTP API.
 
 ## Why DramaForge-Server
 
@@ -35,7 +35,7 @@ DramaForge-Server launches Tela CLI subprocesses directly with locally installed
 | Area | Implemented behavior |
 | --- | --- |
 | **Image generation** | Text-to-image and single- or multi-reference image generation with ordered references. Server-defined presets and limits, persisted seeds, and PNG decoding and dimension checks before publication. |
-| **Video generation** | FL2VA handles text, first-frame, last-frame, and first-and-last-frame conditioning. Ref2VA handles ordered references. Both support native audio or silent output. An explicitly configured and verified Ref2VA profile can use video references. A separately verified configuration can use a single external audio track without video references. |
+| **Video generation** | FL2VA handles text, first-frame, last-frame, and first-and-last-frame conditioning. Ref2VA handles ordered references. Both support native audio or silent output. An explicitly configured Ref2VA profile can use video references. A separate configuration can use a single external audio track without video references. |
 | **Video timeline** | Fixed 24 fps and `17k + 5` frames. A duration request rounds up to a supported frame count. MP4 validation checks H.264, dimensions, frame rate, frame count, duration, and audio stream count. |
 | **Job scheduling** | Persistent SQLite queue with priority ordering, atomic claims, attempt ownership and heartbeats, idempotent submission, cancellation, retry, and startup recovery. The runner captures bounded CLI logs during execution and exposes recent output and job events through polling. |
 | **GPU management** | NVML monitoring of NVIDIA devices, UUIDs, free VRAM, and compute state. Exclusive leases and cross-process file locks coordinate device use. Jobs can wait for eligible VRAM. The scheduler can retain a blocking lease if process termination or GPU state is uncertain. |
@@ -72,7 +72,7 @@ flowchart TD
 
 ## Supported Models
 
-These profiles are supplied in [`configs/models.example.yaml`](configs/models.example.yaml) with `enabled: false` and `verification: null`.
+These profiles are supplied in [`configs/models.example.yaml`](configs/models.example.yaml) with `enabled: true`. Runtime does not require `verification`.
 
 | Model and profile ID | Modality | Supported tasks | Adapter | Implementation status | Hardware verification |
 | --- | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ These profiles are supplied in [`configs/models.example.yaml`](configs/models.ex
 | MiniMax H3 Ref2VA INT8 · `h3-ref2va-int8` | Video | Single or multiple ordered references | H3 Ref2VA / Tela CLI | Implemented · locally tested with simulated inference | Pending |
 | Ref2VA Pika 6-step · `h3-ref2va-pika-int8` | Video | Same Ref2VA mode with the Pika LoRA preset | H3 Ref2VA / Tela CLI | Implemented · example profile validated locally | Pending |
 
-**Implemented** refers to the server adapters and presets. **Locally tested** refers to configuration checks and simulated CLI/GPU execution that can produce fixture PNG and MP4 files. **Hardware verified** requires recorded real inference on the target Linux installation. Every profile remains pending until tested on its exact GPU UUID, Tela version, weight fingerprints, quantization, and VRAM budget. RTX 3080 Ti 12 GB and RTX 4090 24 GB are both supported targets; neither is a project-wide requirement. **Planned** work is tracked in the [roadmap](#roadmap).
+**Implemented** refers to the server adapters and presets. **Locally tested** refers to configuration checks and simulated CLI/GPU execution that can produce fixture PNG and MP4 files. **Hardware verified** requires recorded real inference on the target Linux installation. Hardware acceptance reports record the tested GPU, CLI, weights, and settings for reference. RTX 3080 Ti 12 GB and RTX 4090 24 GB are both supported targets; neither is a project-wide requirement. **Planned** work is tracked in the [roadmap](#roadmap).
 
 ## Technology Stack
 
@@ -110,11 +110,11 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-The installer creates or reuses `.venv`, initializes missing configuration files and an API key, checks the NVIDIA driver and CUDA compatibility, installs Python dependencies, migrates SQLite, and saves a sanitized Tela diagnostic report under `runtime/diagnostics/`. On Linux x86_64 with a supported NVIDIA driver, `--gpu` reuses a CLI at v0.5.24 or v0.5.26 or installs one when Tela is not found. It fetches Tela's v0.5.26 source ZIP from Alibaba OSS, then uses the source installer to choose the cu128/cu134 CLI archive. OSS mirrors provide the v0.5.26 CLI packages for Linux and Windows; this server uses the Linux package. Download progress reports received bytes and percentage when the server provides a total size. The confirmed absolute executable path is saved in `.env` as `DF_TELA__EXECUTABLE`. Inference requires fresh hardware acceptance for the exact CLI and weights. On macOS the GPU Tela download is skipped so CPU Mock development remains available. The installer does not install a driver or CUDA Toolkit, download any model weights, enable unverified models, or start `tela serve`. The default listener is `127.0.0.1:8766`.
+The installer creates or reuses `.venv`, initializes missing configuration files and an API key, checks the NVIDIA driver and CUDA compatibility, installs Python dependencies, migrates SQLite, and saves a sanitized Tela diagnostic report under `runtime/diagnostics/`. On Linux x86_64 with a supported NVIDIA driver, `--gpu` reuses a CLI at v0.5.24 or v0.5.26 or installs one when Tela is not found. It fetches Tela's v0.5.26 source ZIP from Alibaba OSS, then uses the source installer to choose the cu128/cu134 CLI archive. OSS mirrors provide the v0.5.26 CLI packages for Linux and Windows; this server uses the Linux package. Download progress reports received bytes and percentage when the server provides a total size. The confirmed absolute executable path is saved in `.env` as `DF_TELA__EXECUTABLE`. Inference requires enabled profiles and accessible matching weights. On macOS the GPU Tela download is skipped so CPU Mock development remains available. The installer does not install a driver or CUDA Toolkit, download any model weights, enable models, or start `tela serve`. The default listener is `127.0.0.1:8766`.
 
 During installation, FFmpeg and ffprobe are checked with their version commands. If the default tools are unavailable, the installer uses the host package manager (apt-get on Ubuntu/Debian, dnf or yum on Fedora/RHEL, pacman on Arch, or Homebrew on macOS). Linux package installation runs directly as root or through sudo for other users. Custom `DF_FFMPEG_BINARY` and `DF_FFPROBE_BINARY` paths are preserved and must pass verification. `--check` and `scripts/doctor.sh` only validate these tools.
 
-New model profiles and Tela inference remain disabled until real hardware verification. The installer optionally links configured weights from a mounted directory; press Enter at the prompt to skip all model linking. It leaves the source weights in place. Use `--skip-tela` to install only the base service. `--check` probes the current environment without installing or changing configuration. `--install-tela` permits a separate CLI install when the detected CLI is incompatible. Use `--tela-version 0.5.24` or `--tela-version 0.5.26` to request either supported installer version, and `--tela-install-dir PATH` to set an isolated prefix.
+New model profiles start enabled. Enable the Tela engine in the service configuration. The installer optionally links configured weights from a mounted directory; press Enter at the prompt to skip all model linking. It leaves the source weights in place. Use `--skip-tela` to install only the base service. `--check` probes the current environment without installing or changing configuration. `--install-tela` permits a separate CLI install when the detected CLI is incompatible. Use `--tela-version 0.5.24` or `--tela-version 0.5.26` to request either supported installer version, and `--tela-install-dir PATH` to set an isolated prefix.
 
 The installer reports GPU UUID, architecture, total and free VRAM, driver, host RAM, and an initial budget suggestion. Starting suggestions are 6 GiB for an 8 GiB card, 10 GiB for 12 GiB, 14 GiB for 16 GiB, and 20 GiB for 24 GiB. Other capacities use reported free VRAM with a reserve. These values are not inference validation. Set each model profile's `vram_budget` before hardware acceptance; exclusive GPU leases recheck live free memory before launch. Profiles can configure Tela's `ram_budget` and `spill_dir`. INT8 and INT4 presets require matching local weights; the server neither downloads INT4 weights nor converts INT8 weights. Tela v0.5.24 documents `--vram-budget`, `--ram-budget`, `--spill-dir`, and H3 INT4 quantization in its [tagged CLI reference](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md).
 
@@ -156,15 +156,15 @@ Use the returned `job_id` with the [status and download commands](#check-cancel-
 
 ### Configure Linux GPU inference
 
-A successful installation confirms the base service and diagnostics. It leaves newly created model profiles and Tela inference disabled pending hardware verification.
+A successful installation confirms the base service and diagnostics. New model profiles start enabled. Enable the Tela engine in the service configuration.
 
 The model root is `model/` in the project directory. When a mount is supplied, the installer searches it for the filenames in the configured profiles and links them into `model/diffusion_models/`, `model/text_encoders/`, `model/vae/`, and `model/loras/`. The mount may have any directory structure. No weights are copied. Missing files and duplicate matches are reported; existing files and links are preserved. Without a mount input, model linking is skipped. When it first creates `models.yaml`, the installer sets an initial VRAM budget from the smallest visible NVIDIA GPU; it leaves budgets at `auto` if no GPU is detected. Git ignores model files.
 
-1. Provision a supported NVIDIA driver. The installer checks Tela candidates in this order: `--tela-bin`, configured `DF_TELA__EXECUTABLE`, PATH, `$HOME/.local/bin/tela`, `/usr/local/bin/tela`, then managed tool directories. Every candidate must exist and pass version, top-level help, and `render --help` checks. Installer checks accept v0.5.24 and v0.5.26. After installation, the verified absolute path is saved to project `.env` as `DF_TELA__EXECUTABLE` for the service and later diagnostics. Current model acceptance records are specific to v0.5.24; v0.5.26 must be hardware accepted before inference. Existing unsupported binaries are not replaced; use `--install-tela` to add an isolated installation or `--skip-tela` for base service setup.
+1. Provision a supported NVIDIA driver. The installer checks Tela candidates in this order: `--tela-bin`, configured `DF_TELA__EXECUTABLE`, PATH, `$HOME/.local/bin/tela`, `/usr/local/bin/tela`, then managed tool directories. Every candidate must exist and pass version, top-level help, and `render --help` checks. Installer checks accept v0.5.24 and v0.5.26. After installation, the verified absolute path is saved to project `.env` as `DF_TELA__EXECUTABLE` for the service and later diagnostics. Model mappings target v0.5.24; check compatibility when using v0.5.26. Existing unsupported binaries are not replaced; use `--install-tela` to add an isolated installation or `--skip-tela` for base service setup.
 2. Edit the generated `models.yaml` to match the installed weights. Follow the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) for the exact target GPU, binary, weights, and request combinations.
-3. Save the reviewed verification records in the matching profiles and enable those profiles and the Tela engine. Restart the service and inspect the authenticated `/v1/capabilities` endpoint.
+3. Enable the desired profiles and the Tela engine. Restart the service and inspect the authenticated `/v1/capabilities` endpoint.
 
-For an existing installation whose H3 Image weight paths are still empty, run `bash scripts/fix-h3-image-paths.sh` from the project directory. The script backs up `models.yaml`, updates only the H3 Image checkpoint, text encoder, and VAE paths, and preserves the profile's enabled state and verification record.
+For an existing installation whose H3 Image weight paths are still empty, run `bash scripts/fix-h3-image-paths.sh` from the project directory. The script backs up `models.yaml`, updates only the H3 Image checkpoint, text encoder, and VAE paths, and preserves the profile's enabled state.
 
 Use `bash scripts/status.sh`, `bash scripts/stop.sh`, and `bash scripts/restart.sh --background` for service control. If a schema upgrade is needed, pause the service and other database writers before reinstalling. The migration takes a verified SQLite backup before changing an existing database. [Linux deployment](docs/deployment-linux.md)
 
@@ -176,7 +176,7 @@ Process environment variables override `.env`, which overrides YAML. The service
 | --- | --- |
 | [`.env.example`](.env.example) | Environment template, including the API key placeholder, bind address, database, storage, media tools, scheduler, and optional GPU and Tela overrides. |
 | [`configs/config.example.yaml`](configs/config.example.yaml) | YAML template for the same service settings. Environment variables can override YAML sections. |
-| [`configs/models.example.yaml`](configs/models.example.yaml) | Operator-managed model IDs, local weights, quantization, VRAM/RAM budgets, spill directories, presets, limits, and per-profile hardware verification. |
+| [`configs/models.example.yaml`](configs/models.example.yaml) | Operator-managed model IDs, local weights, quantization, VRAM/RAM budgets, spill directories, presets, limits, and model limits. |
 | [`configs/models.low-vram.example.yaml`](configs/models.low-vram.example.yaml) | Disabled INT4 image and video examples with matching local weight paths and a starting 10 GiB budget. |
 
 | Area | Settings and defaults |
@@ -188,7 +188,7 @@ Process environment variables override `.env`, which overrides YAML. The service
 | GPU | `gpu.allowed_devices` (UUIDs or device indices), `gpu.min_free_vram_mb`, lease timing, and an optional lock directory. `gpu.rental_hourly_rate` and `gpu.rental_currency` are optional operator-provided values for measured task cost estimates. The scheduler uses one exclusive lease per GPU and rechecks free VRAM before launch. |
 | Scheduler | `DF_JOB_MAX_ATTEMPTS`, `DF_JOB_EXECUTION_TIMEOUT_SECONDS`, `DF_SCHEDULER_POLL_INTERVAL_SECONDS`, and `DF_SCHEDULER_SHUTDOWN_TIMEOUT_SECONDS`. |
 
-Tela and the example profiles start disabled. Verification binds the GPU UUID, CLI version and digest, weight fingerprints, quantization, fixed VRAM budget, profile, and tested generation parameters. A different GPU or budget needs new acceptance. The acceptance runner samples actual task time, GPU memory, and utilization; set a rental rate to estimate cost. Compare matching real RTX 3080 Ti and RTX 4090 acceptance reports with `bash scripts/compare-gpu-performance.sh 3080ti.json 4090.json`. The comparison prints only measurements present in successful reports. Check image `available_tasks` and video `available_cases` on the model cards, and submit requests within the verified parameter range.
+Example profiles start enabled. The Tela engine must be enabled in the service configuration. Optional acceptance reports record the GPU UUID, CLI version and digest, weight fingerprints, quantization, VRAM budget, profile, and tested parameters. Runtime does not require a verification record. The acceptance runner samples actual task time, GPU memory, and utilization; set a rental rate to estimate cost. Compare matching real RTX 3080 Ti and RTX 4090 acceptance reports with `bash scripts/compare-gpu-performance.sh 3080ti.json 4090.json`. The comparison prints only measurements present in successful reports. Check image `available_tasks` and video `available_cases` on the model cards, and submit requests within the configured parameter limits.
 
 ## API Reference
 
@@ -226,7 +226,7 @@ reference_id=$(curl -fsS "$base/v1/assets" \
 
 ### Submit image and video jobs
 
-The three H3 examples require the matching profile IDs to be configured, verified for the requested modes and parameters on Linux, and enabled. The [CPU Mock path](#run-locally-with-the-cpu-mock-engine) exercises scheduling and download on a development machine.
+The three H3 examples require the matching profile IDs to be configured and enabled. Requests must fit the configured limits. The [CPU Mock path](#run-locally-with-the-cpu-mock-engine) exercises scheduling and download on a development machine.
 
 **Text-to-image**
 

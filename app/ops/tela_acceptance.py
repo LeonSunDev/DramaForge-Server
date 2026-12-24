@@ -42,13 +42,11 @@ from app.engines.tela.models.catalog import (
     ModelProfile,
     load_model_profiles,
     model_dependencies,
-    quantization_layout,
     quantization_weight_errors,
 )
 from app.engines.tela.models.h3_image import (
     H3ImageModel,
     ImageRequest,
-    fingerprint_json,
     parameter_case,
     profile_fingerprint,
 )
@@ -104,12 +102,11 @@ class PreparedCase:
 class AcceptanceEngine(H3Engine):
     """Registered only in the local, storage-locked acceptance process."""
 
-    def __init__(self, catalog: H3Catalog, name: str, gpu_uuid: str, advertised_flags: set[str], cli_version: str) -> None:
+    def __init__(self, catalog: H3Catalog, name: str, gpu_uuid: str, advertised_flags: set[str]) -> None:
         super().__init__(catalog, include_disabled=True)
         self.name = name
         self.gpu_uuid = gpu_uuid
         self.advertised_flags = advertised_flags
-        self.cli_version = cli_version
         self.verified_commands: dict[str, list[str]] = {}
 
     def resource_request(self, model_config: dict[str, Any]) -> ResourceRequest:
@@ -244,32 +241,6 @@ async def gpu_sample(monitor: GpuMonitor, gpu_uuid: str) -> dict[str, Any]:
     }
 
 
-def candidate(case: PreparedCase, gpu_uuid: str, cli_version: str) -> dict[str, Any]:
-    shape = parameter_case(case.task, len(case.inputs), case.parameters)
-    quant = case.model.settings.quant if isinstance(case.model, H3ImageModel) else case.model.quant
-    budget = case.model.settings.vram_budget if isinstance(case.model, H3ImageModel) else case.model.vram_budget
-    if budget == "auto":
-        raise ValueError("Hardware verification requires a fixed VRAM budget")
-    lora_fingerprints = {
-        key: value for key, value in case.fingerprints.items() if not key.startswith("additional_lora_")
-    }
-    base = {
-        **lora_fingerprints, "cli_version": cli_version, "gpu_uuid": gpu_uuid,
-        "weight_layout": quantization_layout(case.model), "vram_budget": budget,
-        "quantization": quant.model_dump(),
-        "profile_sha256": profile_fingerprint(case.model), "parameter_cases": [fingerprint_json(shape)],
-    }
-    if isinstance(case.model, H3ImageModel):
-        return {**base, "tasks": [case.task], "negative_prompt": shape["negative_prompt"]}
-    return {**base, "cases": [{
-        "mode": case.task, "audio_mode": shape["audio_mode"], "image_references": shape["image_references"],
-        "video_references": shape["video_references"], "lora_ids": shape.get("lora_ids", []),
-        "negative_prompt": shape["negative_prompt"],
-    }], "additional_lora_sha256s": {
-        lora.id: case.fingerprints[f"additional_lora_{lora.id}_sha256"] for lora in case.model.additional_loras
-    }}
-
-
 async def execute_case(
     runner: JobRunner, acceptance: AcceptanceEngine, prepared: PreparedCase, case: AcceptanceCase,
     interval: float, stop: asyncio.Event, *, simulated: bool,
@@ -341,7 +312,6 @@ async def execute_case(
         passed = passed and mapping_observed
     budget = (prepared.model.settings.vram_budget if isinstance(prepared.model, H3ImageModel)
               else prepared.model.vram_budget)
-    candidate_ready = passed and validation and not simulated and budget != "auto"
     command_flags = acceptance.verified_commands.pop(attempt.id, []) if attempt else []
     return {
         "job_id": job_id, "attempt_id": attempt.id if attempt else None,
@@ -362,7 +332,7 @@ async def execute_case(
         "output_bytes": asset.size if asset else None,
         "media_metadata": result_metadata.get("video", asset.metadata_json if asset else None),
         "passed": passed,
-        "verification_candidate": candidate(prepared, gpu_uuid, acceptance.cli_version) if candidate_ready else None,
+        "profile_sha256": profile_fingerprint(prepared.model),
     }
 
 
@@ -409,7 +379,7 @@ async def run_plan(
         registry = EngineRegistry()
         acceptance = AcceptanceEngine(
             catalog, f"tela-acceptance-{uuid.uuid4()}", gpu_uuid,
-            set(cli["render_flags_observed"]), cli["version"],
+            set(cli["render_flags_observed"]),
         )
         registry.register(acceptance)
         runner = JobRunner(sessions, registry, root, gpu_manager=gpu)

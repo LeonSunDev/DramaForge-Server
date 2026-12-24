@@ -37,7 +37,9 @@ def _key(run: dict[str, Any], cli_version: str | None) -> str:
     identity = {
         "model_id": run.get("model_id"), "mode": run.get("mode"),
         "parameter_case": run.get("parameter_case"), "weight_fingerprints": weight_fingerprints,
-        "profile_sha256": evidence.get("profile_sha256") if isinstance(evidence, dict) else None,
+        "profile_sha256": run.get("profile_sha256") or (
+            evidence.get("profile_sha256") if isinstance(evidence, dict) else None
+        ),
         "cli_version": cli_version, "quantization": run.get("quantization"), "vram_budget": run.get("vram_budget"),
     }
     return json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False)

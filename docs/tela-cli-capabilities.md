@@ -14,4 +14,4 @@ Phase 2.2 与 Phase 2.3 的映射依据是 [Tela v0.5.24 官方 CLI 参考](http
 | Canvas、Mask、FaceFix、SeedVR2 | 保留 Phase 2.1 诊断基础，暂无可调度映射。 |
 | 批量、跨进程模型复用 | 未在目标版本和负载上验证。每个 attempt 启动独立 CLI。 |
 
-`tela-doctor.sh` 导出目标版本、帮助结果和帮助中出现的参数名。部分可用参数不会出现在帮助中。模型卡片的 `cli_help_confirmed` 仅表示所需参数是否全部出现在帮助中。可运行性依据绑定当前二进制、权重、任务和 GPU 的实机验收记录。能力接口只执行帮助探测和安装检查。真实推理步骤见 [Linux 验收](h3-image.md#linux-实机验收)。
+`tela-doctor.sh` 导出目标版本、帮助结果和帮助中出现的参数名。帮助可能省略可用参数，诊断不会据此阻止模型运行。模型运行要求启用引擎和模型、权重及 CLI 可访问、GPU 可用。可选的实机测试见 [Linux 验收](h3-image.md#linux-实机验收)。

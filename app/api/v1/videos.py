@@ -85,14 +85,9 @@ async def submit_video(
         raise image_error(422, "INVALID_VIDEO_PARAMETERS", detail) from exc
     status = await catalog.status(model)
     if not status.available:
-        code = status.reason or "TELA_CAPABILITY_UNVERIFIED"
+        code = status.reason or "TELA_NOT_CONFIGURED"
         raise image_error(503 if code == "TELA_GPU_UNAVAILABLE" else 409, code, "H3 Video model is unavailable")
-    if params.case(body.mode) not in status.video_cases:
-        raise image_error(409, "TELA_CAPABILITY_UNVERIFIED", "This video input and audio combination has no matching runtime verification")
-
     input_ids = await check_video_inputs(sessions, root, model, body, params)
-    if model.verification is None or not model.verification.permits(body.mode, len(input_ids), params.model_dump(exclude_none=True)):
-        raise image_error(409, "TELA_CAPABILITY_UNVERIFIED", "These video parameters have no matching runtime verification")
     identity = body.model_dump(mode="json", exclude_none=True, exclude={"model_id"})
     if not body.lora_ids:
         identity.pop("lora_ids", None)

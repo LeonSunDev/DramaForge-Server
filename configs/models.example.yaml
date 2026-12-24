@@ -3,14 +3,14 @@ models:
   # can link existing mounted weights into diffusion_models/, text_encoders/, vae/, and loras/.
   # Starting suggestions by reported VRAM capacity: 8→6 GiB, 12→10 GiB,
   # 16→14 GiB, 24→20 GiB. Other cards use free VRAM minus a reserve.
-  # They are initial budgets only; exact weights and settings still need real GPU acceptance.
+  # These are initial budgets. Adjust them for the target GPU and workload.
   # INT4 preset example: quant: {dit: w4a8, text: int4}; point at matching local INT4 weights.
   # Tela weights are never downloaded or converted by this service.
   - id: h3-image-int8
     name: MiniMax H3 Image INT8
     engine: tela-cli
     family: h3-image
-    enabled: false
+    enabled: true
     checkpoint: diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors
     text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
     resources:
@@ -37,14 +37,12 @@ models:
       max_references: 3
       max_reference_side: 2048
       max_reference_pixels: 4194304
-    # Fill only after verifying the exact Linux binary, weights and device.
-    verification: null
 
   - id: h3-fl2va-int8
     name: MiniMax H3 FL2VA INT8
     engine: tela-cli
     family: h3-fl2va
-    enabled: false
+    enabled: true
     checkpoint: diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
     text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
     video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
@@ -60,13 +58,12 @@ models:
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
-    verification: null
 
   - id: h3-fl2va-turbo-int8
     name: MiniMax H3 FL2VA LightX2V INT8
     engine: tela-cli
     family: h3-fl2va
-    enabled: false
+    enabled: true
     checkpoint: diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
     text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
     video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
@@ -82,13 +79,12 @@ models:
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
-    verification: null
 
   - id: h3-ref2va-int8
     name: MiniMax H3 Ref2VA INT8
     engine: tela-cli
     family: h3-ref2va
-    enabled: false
+    enabled: true
     checkpoint: diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
     text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
     video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
@@ -104,13 +100,12 @@ models:
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
-    verification: null
 
   - id: h3-ref2va-pika-int8
     name: MiniMax H3 Ref2VA Pika INT8
     engine: tela-cli
     family: h3-ref2va
-    enabled: false
+    enabled: true
     checkpoint: diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors
     text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
     video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
@@ -126,4 +121,3 @@ models:
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
-    verification: null

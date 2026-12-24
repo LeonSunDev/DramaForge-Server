@@ -23,7 +23,7 @@ RENDER_FEATURES = (
 def installation_status(config: TelaSettings) -> dict[str, Any]:
     status: dict[str, Any] = {
         "mode": "cli", "enabled": config.enabled, "available": False,
-        "model_root_present": config.model_root.is_dir(), "runtime_inference": "unverified",
+        "model_root_present": config.model_root.is_dir(), "runtime_inference": "not_tracked",
         "operation_mapping": "not_adapted",
     }
     try:
@@ -32,8 +32,8 @@ def installation_status(config: TelaSettings) -> dict[str, Any]:
         status.update({"status": "unavailable", "reason": exc.code})
     else:
         status.update({
-            "status": "unverified" if config.enabled else "disabled",
-            "reason": "TELA_CAPABILITY_UNVERIFIED" if config.enabled else "TELA_NOT_CONFIGURED",
+            "status": "installed" if config.enabled else "disabled",
+            "reason": "TELA_NOT_CONFIGURED" if not config.enabled else None,
         })
     return status
 

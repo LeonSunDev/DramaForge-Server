@@ -13,11 +13,9 @@ from app.engines.base import EngineExecutionError, ExecutionContext
 from app.engines.tela.command_builder import RenderParameters, VerifiedOperation, model_file
 from app.engines.tela.models.h3_image import (
     SEED_MAX,
-    Digest,
     ImageRequest,
     ImageResources,
     Schema,
-    Verification,
     write_prompt,
 )
 
@@ -155,14 +153,6 @@ class VideoParameters(RenderParameters):
                          negative_prompt=self.negative_prompt is not None)
 
 
-class VideoVerification(Verification):
-    video_vae_sha256: Digest
-    audio_vae_sha256: Digest
-    lora_sha256: Digest | None = None
-    additional_lora_sha256s: dict[str, Digest] = Field(default_factory=dict, max_length=16)
-    cases: list[VideoCase] = Field(min_length=1, max_length=120)
-
-
 class VideoLimits(Schema):
     min_side: int = Field(default=256, ge=32, le=8192)
     max_side: int = Field(default=1344, ge=32, le=8192)
@@ -201,7 +191,7 @@ class H3VideoModel(Schema):
     name: str = Field(min_length=1, max_length=100)
     family: Literal["h3-fl2va", "h3-ref2va"]
     engine: Literal["tela-cli"] = "tela-cli"
-    enabled: bool = False
+    enabled: bool = True
     checkpoint: str
     text_encoder: str | None = None
     video_vae: str
@@ -218,7 +208,8 @@ class H3VideoModel(Schema):
     resources: ImageResources = Field(default_factory=ImageResources)
     defaults: VideoDefaults = Field(default_factory=VideoDefaults)
     limits: VideoLimits = Field(default_factory=VideoLimits)
-    verification: VideoVerification | None = None
+    # Accept and discard legacy attestation data when loading old YAML files.
+    verification: Any = Field(default=None, exclude=True, repr=False)
 
     @model_validator(mode="after")
     def profile(self) -> H3VideoModel:
@@ -247,16 +238,6 @@ class H3VideoModel(Schema):
             raise ValueError("Default audio mode must be enabled")
         if self.spill_dir is not None and (not Path(self.spill_dir).is_absolute() or "\x00" in self.spill_dir or "\n" in self.spill_dir):
             raise ValueError("spill_dir must be an absolute local directory")
-        if self.verification:
-            cases = self.verification.cases
-            if (self.verification.lora_sha256 is not None) != (self.lora is not None):
-                raise ValueError("Verification must match LoRA configuration")
-            if set(self.verification.additional_lora_sha256s) != set(additional_lora_ids):
-                raise ValueError("Verification must fingerprint every configured additional LoRA")
-            if len({case.model_dump_json() for case in cases}) != len(cases):
-                raise ValueError("Duplicate verification case")
-            for case in cases:
-                self.validate_case(case)
         d = self.defaults
         self.check_parameters(d.width, d.height, d.frames, PRESETS[self.preset][1], d.cfg, PRESETS[self.preset][0])
         return self

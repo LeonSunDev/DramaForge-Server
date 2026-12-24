@@ -152,9 +152,6 @@ class ImageResources(Schema):
     required_vram_mb: int | None = Field(default=None, ge=0, le=1048576)
 
 
-Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-
-
 def fingerprint_json(data: dict[str, Any]) -> str:
     encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()
@@ -181,43 +178,20 @@ def profile_fingerprint(profile: Schema) -> str:
     return fingerprint_json(data)
 
 
-class Verification(Schema):
-    """Operator attestation for the exact installation and tested modes."""
-
-    cli_version: Literal["0.5.24", "0.5.26"]
-    cli_sha256: Digest
-    checkpoint_sha256: Digest
-    text_encoder_sha256: Digest
-    weight_layout: Literal["int8-convrot", "int4-w4a8", "mixed"]
-    gpu_uuid: str = Field(pattern=r"^GPU-[0-9a-fA-F-]{1,96}$")
-    profile_sha256: Digest | None = None
-    vram_budget: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,4}(?:mb|mib|gb|gib)$")
-    quantization: dict[str, str] | None = None
-    parameter_cases: list[Digest] = Field(default_factory=list, max_length=256)
-
-    def permits(self, task: str, inputs: int, parameters: dict[str, Any]) -> bool:
-        return not self.parameter_cases or fingerprint_json(parameter_case(task, inputs, parameters)) in self.parameter_cases
-
-
-class ImageVerification(Verification):
-    image_vae_sha256: Digest
-    tasks: list[ImageTask] = Field(min_length=1, max_length=3)
-    negative_prompt: bool = False
-
-
 class H3ImageModel(Schema):
     id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
     name: str = Field(min_length=1, max_length=100)
     engine: Literal["tela-cli"] = "tela-cli"
     family: Literal["h3-image"] = "h3-image"
-    enabled: bool = False
+    enabled: bool = True
     checkpoint: str
     text_encoder: str | None = None
     resources: ImageResources = Field(default_factory=ImageResources)
     settings: ImageSettings = Field(default_factory=ImageSettings)
     limits: ImageLimits = Field(default_factory=ImageLimits)
     defaults: ImageDefaults = Field(default_factory=ImageDefaults)
-    verification: ImageVerification | None = None
+    # Accept old configuration files without using their former attestation.
+    verification: Any = Field(default=None, exclude=True, repr=False)
 
     @model_validator(mode="after")
     def model_constraints(self) -> H3ImageModel:
@@ -228,10 +202,6 @@ class H3ImageModel(Schema):
                     not path.is_absolute() and (not path.parts or ".." in path.parts)
                 ):
                     raise ValueError("Model weights must use safe local paths under the model root")
-        if self.verification is not None:
-            tasks = self.verification.tasks
-            if len(set(tasks)) != len(tasks) or any(TASK_TYPES.index(task) > self.limits.max_references for task in tasks):
-                raise ValueError("Verified tasks must be unique and within this profile's reference limits")
         if self.limits.min_side > self.limits.max_side:
             raise ValueError("Minimum image size exceeds maximum image size")
         self.validate_limits(
@@ -303,7 +273,7 @@ def h3_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             key: value for key, value in context.model_config.items() if key != "required_vram_mb"
         })
         if profile.text_encoder is None or profile.settings.image_vae_path is None:
-            raise EngineExecutionError("TELA_CAPABILITY_UNVERIFIED", "H3 Image dependencies must be pinned explicitly")
+            raise EngineExecutionError("TELA_WEIGHTS_UNAVAILABLE", "H3 Image dependencies must be configured explicitly")
         encoder = model_file(config, Path(profile.text_encoder))
         if any(":" in str(path) for path in references):
             raise EngineExecutionError("TELA_PATH_INVALID", "Reference paths cannot contain Tela reference delimiters")

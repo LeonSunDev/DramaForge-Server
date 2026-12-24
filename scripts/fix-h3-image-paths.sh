@@ -89,5 +89,5 @@ except BaseException:
 
 print(f"Updated H3 Image weight paths in {config}.")
 print(f"Original config backed up to {backup}.")
-print("The enabled flag and verification record were preserved; changed profiles require fresh acceptance.")
+print("The enabled flag was preserved. Restart the service to load the updated paths.")
 PY
