@@ -158,9 +158,13 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 
 安装成功表示基础服务与诊断流程已准备就绪。新生成的模型配置和 Tela 推理默认禁用，等待实机验收。
 
+默认模型根目录是项目根目录下的 `model/`；安装器会创建它，模型配置中的权重路径都相对该目录。模型文件被 Git 忽略，不会随源码上传。服务器已有 `/model` 挂载时，可将项目内 `model` 设为指向它的软链接，避免复制权重。
+
 1. 准备受支持的 NVIDIA 驱动。安装器依次检查 `--tela-bin`、已配置的 `DF_TELA__EXECUTABLE`、PATH、`$HOME/.local/bin/tela`、`/usr/local/bin/tela` 和受项目管理的目录。可执行文件必须真实存在，并通过版本、主帮助和 `render --help` 检查；安装检查接受 v0.5.24 和 v0.5.26。确认的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，服务和后续诊断共用。v0.5.26 的模型推理仍需基于该版本重新完成实机验收。已有其他版本的 CLI 不会被替换，可用 `--install-tela` 安装独立版本，或用 `--skip-tela` 只安装基础服务。
 2. 根据实际安装的权重编辑生成的 `models.yaml`。按 [Phase 2 Linux 实机验收指南](docs/phase2-acceptance.md)核验目标 GPU、CLI 二进制、权重及请求组合。
 3. 将通过复核的验收记录填入对应模型配置，再启用这些配置和 Tela 引擎。重启服务并检查需要认证的 `/v1/capabilities`。
+
+已有安装若 H3 Image 配置的权重路径仍为空，可在项目目录运行 `bash scripts/fix-h3-image-paths.sh`。脚本会备份 `models.yaml`，只修正 H3 Image 的 checkpoint、文本编码器和 VAE 路径，保留模型启用状态及验收记录。
 
 使用 `bash scripts/status.sh`、`bash scripts/stop.sh` 和 `bash scripts/restart.sh --background` 控制服务。如需升级数据库结构，重新安装前应先停止服务和其他数据库写入者。迁移工具会在修改已有数据库前创建经过校验的 SQLite 备份。[Linux 单机部署](docs/deployment-linux.md)
 

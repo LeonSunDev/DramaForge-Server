@@ -158,9 +158,13 @@ Use the returned `job_id` with the [status and download commands](#check-cancel-
 
 A successful installation confirms the base service and diagnostics. It leaves newly created model profiles and Tela inference disabled pending hardware verification.
 
+The default model root is `model/` in the project directory, and the installer creates it. Weight paths in model profiles are relative to this directory. Git ignores model files, so source uploads do not include weights. If the server already mounts `/model`, link the project's `model` path to that mount instead of copying the weights.
+
 1. Provision a supported NVIDIA driver. The installer checks Tela candidates in this order: `--tela-bin`, configured `DF_TELA__EXECUTABLE`, PATH, `$HOME/.local/bin/tela`, `/usr/local/bin/tela`, then managed tool directories. Every candidate must exist and pass version, top-level help, and `render --help` checks. Installer checks accept v0.5.24 and v0.5.26. After installation, the verified absolute path is saved to project `.env` as `DF_TELA__EXECUTABLE` for the service and later diagnostics. Current model acceptance records are specific to v0.5.24; v0.5.26 must be hardware accepted before inference. Existing unsupported binaries are not replaced; use `--install-tela` to add an isolated installation or `--skip-tela` for base service setup.
 2. Edit the generated `models.yaml` to match the installed weights. Follow the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) for the exact target GPU, binary, weights, and request combinations.
 3. Save the reviewed verification records in the matching profiles and enable those profiles and the Tela engine. Restart the service and inspect the authenticated `/v1/capabilities` endpoint.
+
+For an existing installation whose H3 Image weight paths are still empty, run `bash scripts/fix-h3-image-paths.sh` from the project directory. The script backs up `models.yaml`, updates only the H3 Image checkpoint, text encoder, and VAE paths, and preserves the profile's enabled state and verification record.
 
 Use `bash scripts/status.sh`, `bash scripts/stop.sh`, and `bash scripts/restart.sh --background` for service control. If a schema upgrade is needed, pause the service and other database writers before reinstalling. The migration takes a verified SQLite backup before changing an existing database. [Linux deployment](docs/deployment-linux.md)
 

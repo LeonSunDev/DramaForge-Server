@@ -162,6 +162,9 @@ def initialize(args: argparse.Namespace) -> tuple[Settings, bool]:
             planned_env = stage(ENV, text)
         config = load_settings(yaml_path=planned_yaml, env_file=planned_env)
         validate_choices(config, args)
+        default_model_root = Path(__file__).resolve().parents[2] / "model"
+        if config.tela.model_root == default_model_root:
+            config.tela.model_root.mkdir(parents=True, exist_ok=True)
 
         planned_models = config.tela.models_file
         if not os.path.lexists(MODELS):

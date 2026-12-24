@@ -24,6 +24,7 @@ temp/
 backups/
 weights/
 /models/
+/model/
 /tools/
 *.tmp
 *.safetensors
