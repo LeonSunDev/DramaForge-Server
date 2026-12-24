@@ -36,3 +36,6 @@ weights/
 *.pth
 *.pt
 .DS_Store
+PHASE1_STATUS.md
+PHASE2_STATUS.md
+THIRD_PARTY_NOTICES.md
