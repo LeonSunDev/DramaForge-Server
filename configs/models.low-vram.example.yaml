@@ -31,4 +31,4 @@ models:
     ram_budget: auto
     spill_dir: null
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
-    limits: {max_image_references: 3, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 0, max_reference_side: 8192, max_reference_pixels: 67108864}

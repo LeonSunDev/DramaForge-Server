@@ -39,7 +39,7 @@ PRESETS: dict[str, tuple[Sampler, int, str, str | None]] = {
 VIDEO_FLAGS = {
     "--models", "--checkpoint", "--text-encoder", "--video-vae", "--quant", "--lora", "--sampler",
     "--shift", "--cfg", "--size", "--frames", "--audio", "--seed", "--prompt", "-o",
-    "--preview", "--offline", "--metadata", "--vram-budget", "--crf", "--video-codec",
+    "--preview", "--offline", "--metadata", "--vram-budget", "--crf", "--video-codec", "--spark",
 }
 
 
@@ -158,14 +158,15 @@ class VideoLimits(Schema):
     max_side: int = Field(default=1344, ge=32, le=8192)
     max_pixels: int = Field(default=1032192, gt=0)
     min_frames: int = Field(default=5, ge=5)
-    max_frames: int = Field(default=124, le=14400)
-    max_steps: int = Field(default=50, ge=1, le=1000)
-    max_cfg: float = Field(default=5, ge=1, le=100, allow_inf_nan=False)
-    max_image_references: int = Field(default=3, ge=0, le=16)
-    max_video_references: int = Field(default=0, ge=0, le=16)
-    max_reference_side: int = Field(default=2048, ge=32)
-    max_reference_pixels: int = Field(default=4194304, gt=0)
-    max_reference_video_seconds: float = Field(default=10, gt=0, allow_inf_nan=False)
+    max_frames: int = Field(default=651, le=14400)
+    max_steps: int = Field(default=1000, ge=1, le=1000)
+    max_cfg: float = Field(default=100, ge=1, le=100, allow_inf_nan=False)
+    max_image_references: int = Field(default=9, ge=0, le=16)
+    max_video_references: int = Field(default=3, ge=0, le=16)
+    max_reference_side: int = Field(default=8192, ge=32)
+    max_reference_pixels: int = Field(default=67_108_864, gt=0)
+    max_reference_video_seconds: float = Field(default=15, gt=0, allow_inf_nan=False)
+    max_total_reference_video_seconds: float = Field(default=15, gt=0, allow_inf_nan=False)
 
 
 class VideoDefaults(Schema):
@@ -329,7 +330,7 @@ def video_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             "--video-vae", str(vae), "--quant", f"dit={profile.quant.dit}", "--quant", f"text={profile.quant.text}",
             "--quant", f"vae-video-enc={profile.quant.video_vae_encoder}",
             "--quant", f"vae-video-dec={profile.quant.video_vae_decoder}",
-            "--lora", lora, "--sampler", params.sampler, "--cfg", str(params.cfg), "--shift", shift,
+            "--lora", lora, "--sampler", params.sampler, "--cfg", str(params.cfg), "--shift", shift, "--spark", "on",
             "--size", f"{params.width}x{params.height}", "--frames", str(params.frames),
             "--seed", str(params.seed), "--vram-budget", profile.vram_budget,
             "--crf", str(params.crf), "--video-codec", params.video_codec,

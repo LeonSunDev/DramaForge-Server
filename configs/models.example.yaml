@@ -26,17 +26,17 @@ models:
       image_vae: auto
       image_vae_path: vae/minimax_h3_image_vae_fp16.safetensors
     defaults: {width: 1024, height: 1024, steps: 25, cfg: 1.0, sampler: euler}
-    # Deployment limits. Adapt these to the envelope tested on the target GPU.
+  # H3 Image limits supported by Tela. Lower them for local resource constraints.
     limits:
       min_side: 256
-      max_side: 1536
+      max_side: 7104
       side_multiple: 16
-      max_pixels: 2359296
-      max_steps: 50
-      max_cfg: 8.0
-      max_references: 3
-      max_reference_side: 2048
-      max_reference_pixels: 4194304
+      max_pixels: 16822272
+      max_steps: 1000
+      max_cfg: 100.0
+      max_references: 16
+      max_reference_side: 8192
+      max_reference_pixels: 67108864
 
   - id: h3-fl2va-int8
     name: MiniMax H3 FL2VA INT8
@@ -57,7 +57,7 @@ models:
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 0, max_reference_side: 8192, max_reference_pixels: 67108864}
 
   - id: h3-fl2va-turbo-int8
     name: MiniMax H3 FL2VA LightX2V ComfyUI INT8
@@ -78,7 +78,7 @@ models:
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 0, max_reference_side: 8192, max_reference_pixels: 67108864}
 
   - id: h3-fl2va-turbo-768p-int8
     name: MiniMax H3 FL2VA Turbo 8-Step 768p INT8
@@ -100,7 +100,7 @@ models:
     modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 0, max_reference_side: 8192, max_reference_pixels: 67108864}
 
   - id: h3-ref2va-int8
     name: MiniMax H3 Ref2VA INT8
@@ -126,7 +126,7 @@ models:
     modes: [reference_to_video]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 3, max_reference_side: 8192, max_reference_pixels: 67108864, max_reference_video_seconds: 15, max_total_reference_video_seconds: 15}
 
   - id: h3-ref2va-pika-int8
     name: MiniMax H3 Ref2VA Pika INT8
@@ -147,4 +147,4 @@ models:
     modes: [reference_to_video]
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
-    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 3, max_reference_side: 8192, max_reference_pixels: 67108864, max_reference_video_seconds: 15, max_total_reference_video_seconds: 15}

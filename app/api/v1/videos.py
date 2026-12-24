@@ -61,6 +61,7 @@ async def check_video_inputs(
         raise image_error(422, "INVALID_VIDEO_PARAMETERS", "An asset cannot serve incompatible media roles")
     if inputs:
         asset_root = root.resolve() / "assets"
+        total_reference_video_seconds = 0.0
         async with sessions() as session:
             for asset_id, role in inputs:
                 asset = await session.get(Asset, asset_id)
@@ -68,6 +69,14 @@ async def check_video_inputs(
                     raise image_error(404, "INPUT_ASSET_NOT_FOUND", "Video input asset not found")
                 if not await anyio.to_thread.run_sync(usable_input, asset, asset_root, role, model, params):
                     raise image_error(422, "INVALID_VIDEO_INPUT", f"Input asset is invalid for the {role} role or its configured limits")
+                if role == "video":
+                    total_reference_video_seconds += float(asset.metadata_json["duration_seconds"])
+                    if total_reference_video_seconds > model.limits.max_total_reference_video_seconds:
+                        raise image_error(
+                            422,
+                            "INVALID_VIDEO_INPUT",
+                            "Reference videos exceed the configured total duration limit",
+                        )
     return [asset_id for asset_id, _ in inputs]
 
 

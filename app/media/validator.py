@@ -11,7 +11,7 @@ class MediaValidationError(ValueError):
         self.code = code
         super().__init__(message)
 
-async def validate_media(path: Path, declared_mime_type: str | None = None, declared_media_type: str | None = None, *, sha256: str | None = None, max_bytes: int = 1_073_741_824, max_image_pixels: int = 40_000_000, max_video_duration_seconds: float = 600, max_audio_duration_seconds: float = 3600, ffprobe_binary: str = 'ffprobe', probe_timeout_seconds: float = 30) -> MediaMetadata:
+async def validate_media(path: Path, declared_mime_type: str | None = None, declared_media_type: str | None = None, *, sha256: str | None = None, max_bytes: int = 1_073_741_824, max_image_pixels: int = 67_108_864, max_video_duration_seconds: float = 600, max_audio_duration_seconds: float = 3600, ffprobe_binary: str = 'ffprobe', probe_timeout_seconds: float = 30) -> MediaMetadata:
     if not path.is_file():
         raise MediaValidationError('INVALID_MEDIA', 'File does not exist')
     size = path.stat().st_size

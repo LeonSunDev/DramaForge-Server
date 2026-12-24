@@ -8,7 +8,7 @@ from app.media.types import MediaMetadata
 ALLOWED_FORMATS = {'JPEG': 'image/jpeg', 'PNG': 'image/png', 'WEBP': 'image/webp'}
 
 
-def validate_image(path: Path, sha256: str, max_pixels: int = 40_000_000) -> MediaMetadata:
+def validate_image(path: Path, sha256: str, max_pixels: int = 67_108_864) -> MediaMetadata:
     if not path.is_file() or path.stat().st_size == 0:
         raise ValueError('INVALID_MEDIA: image is missing or empty')
     old_limit = Image.MAX_IMAGE_PIXELS

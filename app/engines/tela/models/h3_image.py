@@ -98,14 +98,14 @@ class H3Parameters(RenderParameters):
 class ImageLimits(Schema):
     # Deployment limits. They are not claims about H3's maximum resolution.
     min_side: int = Field(default=256, ge=1, le=8192)
-    max_side: int = Field(default=1536, ge=1, le=8192)
+    max_side: int = Field(default=7104, ge=1, le=8192)
     side_multiple: int = Field(default=16, ge=1, le=128)
-    max_pixels: int = Field(default=2359296, ge=1, le=67108864)
-    max_steps: int = Field(default=50, ge=1, le=1000)
-    max_cfg: float = Field(default=8, ge=1, le=100, allow_inf_nan=False)
-    max_references: int = Field(default=3, ge=0, le=32)
-    max_reference_side: int = Field(default=2048, ge=1, le=16384)
-    max_reference_pixels: int = Field(default=4194304, ge=1, le=67108864)
+    max_pixels: int = Field(default=16_822_272, ge=1, le=67108864)
+    max_steps: int = Field(default=1000, ge=1, le=1000)
+    max_cfg: float = Field(default=100, ge=1, le=100, allow_inf_nan=False)
+    max_references: int = Field(default=16, ge=0, le=32)
+    max_reference_side: int = Field(default=8192, ge=1, le=16384)
+    max_reference_pixels: int = Field(default=67_108_864, ge=1, le=67108864)
 
 
 class ImageDefaults(Schema):

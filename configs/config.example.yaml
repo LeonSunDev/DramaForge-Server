@@ -35,7 +35,7 @@ media:
   ffprobe_binary: ffprobe
   probe_timeout_seconds: 30
   max_upload_bytes: 1073741824
-  max_image_pixels: 40000000
+  max_image_pixels: 67108864
   max_video_duration_seconds: 600
   max_audio_duration_seconds: 1800
 scheduler:

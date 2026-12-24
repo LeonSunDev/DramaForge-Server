@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     ffprobe_binary: str = "ffprobe"
     ffmpeg_binary: str = "ffmpeg"
     max_upload_bytes: int = Field(default=1_073_741_824, gt=0)
-    max_image_pixels: int = Field(default=40_000_000, gt=0)
+    max_image_pixels: int = Field(default=67_108_864, gt=0)
     max_video_duration_seconds: int = Field(default=600, gt=0)
     max_audio_duration_seconds: int = Field(default=1800, gt=0)
     probe_timeout_seconds: float = Field(default=30, gt=0)
