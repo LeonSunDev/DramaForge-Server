@@ -17,6 +17,7 @@ from app.engines.tela.progress import BoundedLog
 
 SUPERVISOR = Path(__file__).with_name("_supervisor.py").resolve()
 ProcessCallback = Callable[[int, int], Awaitable[None]]
+LineCallback = Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -102,9 +103,10 @@ class CliExecutor:
         self, command: CliCommand, logs: Path, *,
         cancellation: asyncio.Event | None = None, secrets: Iterable[str] = (),
         on_start: ProcessCallback | None = None,
+        on_line: LineCallback | None = None,
     ) -> CliExecution:
         stop = cancellation if cancellation is not None else asyncio.Event()
-        task = asyncio.create_task(self._run(command, logs, stop, secrets, on_start))
+        task = asyncio.create_task(self._run(command, logs, stop, secrets, on_start, on_line))
         return CliExecution(task, stop)
 
     async def _notice_pid(
@@ -121,7 +123,7 @@ class CliExecutor:
 
     async def _run(
         self, command: CliCommand, logs: Path, cancellation: asyncio.Event,
-        secrets: Iterable[str], on_start: ProcessCallback | None,
+        secrets: Iterable[str], on_start: ProcessCallback | None, on_line: LineCallback | None,
     ) -> CliResult:
         started_at = datetime.now(UTC)
         clock = time.monotonic()
@@ -134,7 +136,7 @@ class CliExecutor:
         # Only the supervisor retains the stdin control pipe. Loss of the
         # service process closes it and initiates termination in the owned group.
         record = logs / "tela-process.json"
-        log = BoundedLog(logs / "tela.log", self.log_limit, secrets)
+        log = BoundedLog(logs / "tela.log", self.log_limit, secrets, on_line=on_line)
         try:
             await asyncio.to_thread(log.initialize)
             proc = await asyncio.create_subprocess_exec(

@@ -9,7 +9,7 @@ Phase 2.2 与 Phase 2.3 的映射依据是 [Tela v0.5.24 官方 CLI 参考](http
 | 提示词、CFG 与 Seed | `--prompt @file`、`--prompt-neg`、`--cfg`、`--seed`。负向提示词要求 CFG 大于 1，随机 Seed 由服务生成并固化。 |
 | 采样、权重和内存 | 配置使用 `--steps`、`--sampler euler`、`--checkpoint`、`--text-encoder`、INT8 量化、`--lora none`、`--vram-budget`。 |
 | 图片 VAE 与离线 | `--image-vae auto` 使用隔离模型根中的 VAE。服务校验预期 VAE 文件及指纹，传递 `--models`、`--offline`、`--preview off` 和 `--metadata none`。 |
-| 日志与进度 | CLI 日志可查询。尚无经过验证的推理百分比协议，`progress` 为 `null`。 |
+| 日志与进度 | 服务解析 CLI 输出中的采样步数或匹配请求步数的 tqdm 进度条。识别后通过任务接口返回 `progress`（0～1）和 `current_stage: tela_sampling`。无法识别时进度为 `null`。 |
 | H3 视频 | FL2VA 的首尾帧与 Ref2VA 的重复 `--ref` 使用独立参数。固定 24 fps 和 `17k + 5` 帧规则来自版本文档及源码。音频和参考组合单独验收。详见 [H3 Video](h3-video.md)。 |
 | Canvas、Mask、FaceFix、SeedVR2 | 保留 Phase 2.1 诊断基础，暂无可调度映射。 |
 | 批量、跨进程模型复用 | 未在目标版本和负载上验证。每个 attempt 启动独立 CLI。 |

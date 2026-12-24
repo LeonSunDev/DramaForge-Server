@@ -87,6 +87,10 @@ async def submit_video(
     if not status.available:
         code = status.reason or "TELA_NOT_CONFIGURED"
         raise image_error(503 if code == "TELA_GPU_UNAVAILABLE" else 409, code, "H3 Video model is unavailable")
+    if body.lora_ids:
+        available = await anyio.to_thread.run_sync(catalog.available_lora_ids, model)
+        if not set(body.lora_ids) <= available:
+            raise image_error(409, "TELA_WEIGHTS_UNAVAILABLE", "A selected LoRA file is unavailable")
     input_ids = await check_video_inputs(sessions, root, model, body, params)
     identity = body.model_dump(mode="json", exclude_none=True, exclude={"model_id"})
     if not body.lora_ids:

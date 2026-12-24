@@ -129,7 +129,7 @@ class AcceptanceEngine(H3Engine):
             raise EngineExecutionError("TELA_ACCEPTANCE_SCOPE_CHANGED", "Acceptance model, evidence or GPU changed")
         try:
             observed = await asyncio.to_thread(
-                fingerprints, self.catalog, model,
+                fingerprints, self.catalog, model, context.parameters.get("lora_ids", []),
             )
         except (EngineExecutionError, OSError) as exc:
             raise EngineExecutionError("TELA_INSTALLATION_UNAVAILABLE", "Acceptance dependencies changed") from exc
@@ -144,9 +144,13 @@ class AcceptanceEngine(H3Engine):
         return replace(result, image_output=ImageOutput(params["width"], params["height"]))
 
 
-def fingerprints(catalog: H3Catalog, model: ModelProfile) -> dict[str, str]:
+def fingerprints(catalog: H3Catalog, model: ModelProfile, lora_ids: list[str]) -> dict[str, str]:
     executable = find_executable(catalog.config.executable)
-    weights = model_dependencies(catalog.config, model)
+    selected = {f"additional_lora_{lora_id}" for lora_id in lora_ids}
+    weights = {
+        label: path for label, path in model_dependencies(catalog.config, model).items()
+        if not label.startswith("additional_lora_") or label in selected
+    }
     missing = [name for name, path in weights.items() if path is None]
     if missing:
         raise EngineExecutionError("TELA_WEIGHTS_UNAVAILABLE", f"{model.id}: missing or uncontrolled {', '.join(missing)}")
@@ -175,7 +179,9 @@ async def prepare_case(
         inputs = await check_video_inputs(sessions, root, model, video, resolved)
     if quantization_weight_errors(model):
         raise EngineExecutionError("TELA_QUANTIZATION_WEIGHT_MISMATCH", "Weight files do not match configured quantization")
-    return PreparedCase(model, task, params, inputs, await asyncio.to_thread(fingerprints, acceptance.catalog, model))
+    return PreparedCase(model, task, params, inputs, await asyncio.to_thread(
+        fingerprints, acceptance.catalog, model, params.get("lora_ids", []),
+    ))
 
 
 def seconds(start: datetime | None, end: datetime | None) -> float | None:

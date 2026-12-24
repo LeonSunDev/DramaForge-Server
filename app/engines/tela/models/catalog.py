@@ -135,10 +135,20 @@ class H3Catalog:
         self._digests: dict[Path, tuple[tuple[int, int, int, int, int], str]] = {}
 
     def _weights(self, model: ModelProfile) -> tuple[Path, ...]:
-        weights = model_dependencies(self.config, model)
+        weights = {
+            label: path for label, path in model_dependencies(self.config, model).items()
+            if not label.startswith("additional_lora_")
+        }
         if any(path is None for path in weights.values()):
             return ()
         return tuple(path for path in weights.values() if path is not None)
+
+    def available_lora_ids(self, model: H3VideoModel) -> set[str]:
+        dependencies = model_dependencies(self.config, model)
+        return {
+            lora.id for lora in model.additional_loras
+            if dependencies.get(f"additional_lora_{lora.id}") is not None
+        }
 
     def fingerprints(self, executable: Path, weights: dict[str, Path | None]) -> dict[str, str]:
         """Compute fingerprints for optional acceptance reports."""
@@ -197,7 +207,8 @@ class H3Catalog:
         if isinstance(model, H3VideoModel):
             sampler, steps, shift, knots = PRESETS[model.preset]
             has_reference_mode = any(mode == "reference_to_video" or any(KEYFRAMES[mode]) for mode in model.modes)
-            loras = model.additional_loras if state.available else []
+            available_ids = await asyncio.to_thread(self.available_lora_ids, model) if state.available else set()
+            loras = [lora for lora in model.additional_loras if lora.id in available_ids]
             cases = []
             if state.available:
                 for mode in model.modes:
@@ -331,6 +342,10 @@ class H3Engine(TelaCliEngine):
         if mode is None:
             raise EngineExecutionError("INVALID_PARAMETERS", "Video mode is not configured")
         model.validate_case(params.case(mode))
+        if params.lora_ids:
+            available = await asyncio.to_thread(self.catalog.available_lora_ids, model)
+            if not set(params.lora_ids) <= available:
+                raise EngineExecutionError("TELA_WEIGHTS_UNAVAILABLE", "A selected LoRA file is unavailable")
         model.check_parameters(params.width, params.height, params.frames, params.steps, params.cfg, params.sampler)
         result = await super().execute(context)
         return replace(result, video_output=VideoOutput(params.width, params.height, params.frames, FPS, params.audio_mode))

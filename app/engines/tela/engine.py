@@ -25,6 +25,7 @@ from app.engines.tela.command_builder import (
     find_executable,
 )
 from app.engines.tela.executor import CliExecution, CliExecutor, CliResult
+from app.engines.tela.progress import sampling_progress
 from app.gpu.budgets import parse_vram_budget_mb, suggest_vram_budget
 from app.gpu.monitor import GpuDevice, GpuMonitor
 from app.gpu.resources import ResourceRequest
@@ -184,21 +185,59 @@ class TelaCliEngine:
         if context.cancel_event.is_set():
             raise ExecutionCancelled
 
+        steps = context.parameters.get("steps")
+        latest_progress: float | None = None
+        progress_changed = asyncio.Event()
+
+        def on_line(line: str) -> None:
+            nonlocal latest_progress
+            if type(steps) is not int:
+                return
+            value = sampling_progress(line, steps)
+            if value is not None:
+                # Reserve 1.0 for a completed and published job.
+                value = min(value, 0.99)
+                if latest_progress is None or value > latest_progress:
+                    latest_progress = value
+                    progress_changed.set()
+
+        async def publish_progress() -> None:
+            last = -1.0
+            next_update = 0.0
+            loop = asyncio.get_running_loop()
+            try:
+                while True:
+                    await progress_changed.wait()
+                    delay = next_update - loop.time()
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    progress_changed.clear()
+                    value = latest_progress
+                    if value is not None and value > last:
+                        await context.report_progress(value, "tela_sampling")
+                        last = value
+                        next_update = loop.time() + 1
+            except Exception:
+                logger.exception("Could not publish Tela progress for job %s", context.job_id)
+                context.cancel_event.set()
+
         async def started(pid: int, group: int) -> None:
             try:
-                await context.report_progress(None, f"tela_cli_started pid={pid} pgid={group}")
+                if latest_progress is None:
+                    await context.report_progress(None, f"tela_cli_started pid={pid} pgid={group}")
             except Exception:
                 context.cancel_event.set()
                 raise
 
         execution = self.executor_for(context).start(
-            command, logs, cancellation=context.cancel_event, on_start=started,
+            command, logs, cancellation=context.cancel_event, on_start=started, on_line=on_line,
             secrets=(
                 *self.secrets, str(self.config.model_root), str(command.cwd),
                 str(context.working_directory), command.argv[0],
             ),
         )
         self._attempts[context.attempt_id] = execution
+        progress_task = asyncio.create_task(publish_progress())
         stop_sampling = asyncio.Event()
         sampler = asyncio.create_task(self._sample_during_execution(context.gpu_uuid, stop_sampling))
         try:
@@ -207,6 +246,9 @@ class TelaCliEngine:
             stop_sampling.set()
             await sampler
             raise
+        finally:
+            progress_task.cancel()
+            await asyncio.gather(progress_task, return_exceptions=True)
         stop_sampling.set()
         samples = await sampler
         used_values = [sample["used_bytes"] for sample in samples if sample["used_bytes"] is not None]

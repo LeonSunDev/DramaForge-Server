@@ -659,6 +659,7 @@ class JobService:
                         )
                         .values(
                             status="completed",
+                            progress=1.0,
                             output_asset_id=output_ids[0],
                             current_stage="completed",
                             finished_at=now,

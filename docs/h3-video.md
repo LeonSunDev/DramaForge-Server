@@ -37,7 +37,9 @@ CLI 使用独立 argv，由子进程读取 attempt 内的提示词文件。输�
 }
 ```
 
-视频 LoRA 通过模型配置中的 `additional_loras` allowlist 管理，不接受请求直接传路径。每项配置 `id`、`name`、受控目录中的绝对 `path` 和 `strength`（大于 0、最多 4）；请求中的 `lora_ids` 按数组顺序附加多个 `--lora <path>:<strength>:fold`。原有预设 LoRA 保持固定并先加载。`GET /v1/models/{id}` 返回配置的 `available_loras`。请求可按顺序选择配置中的 LoRA，组合由模型参数校验。
+视频 LoRA 通过模型配置中的 `additional_loras` allowlist 管理，不接受请求直接传路径。每项配置 `id`、`name`、受控目录中的 `path` 和 `strength`（大于 0、最多 4）；请求中的 `lora_ids` 按数组顺序附加多个 `--lora <path>:<strength>:fold`。原有预设 LoRA 保持固定并先加载。`GET /v1/models/{id}` 返回配置的 `available_loras`。请求可按顺序选择配置中的 LoRA，组合由模型参数校验。
+
+LoRA 路径也可相对于 `model/`。可选 LoRA 文件缺失时，基础模型仍可使用；选择缺失的 LoRA 会返回 `TELA_WEIGHTS_UNAVAILABLE`。示例中的 `realism-slider` 需要本地存在对应权重。
 
 模型配置示例：
 

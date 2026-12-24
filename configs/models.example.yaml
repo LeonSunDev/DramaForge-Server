@@ -91,6 +91,11 @@ models:
     audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
     lora: null
     preset: base
+    additional_loras:
+      - id: realism-slider
+        name: MMH3 RealismSlider V1
+        path: loras/MMH3-RealismSlider-V1.safetensors
+        strength: 1.2
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
     vram_budget: auto
     ram_budget: auto

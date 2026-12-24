@@ -46,7 +46,7 @@ NVML 报告 GPU UUID、CUDA compute capability、总/空闲显存和驱动；安
 
 实时读取 stdout 和 stderr，将有界日志写入 `logs/tela.log`。`log_buffer_bytes` 限制写盘量和内存缓存。进程摘要保存在 `logs/tela-execution.json`，SQLite 中的 job、attempt 和 lease 记录可追溯所有权。claim token 保留在 SQLite。阶段通过既有任务日志 API 返回，Tela 任务还提供最近五次 attempt 的受限日志。未知终止状态会保留现场，确认安全时清理提示词文件、参考图和输出副本，已发布资产继续由资产模块管理。
 
-目标版本尚无验证过的百分比格式，`progress` 保持 `null`。退出码为 0 且文件存在也需要进一步校验媒体内容。每个 attempt 启动新的 Tela 进程，可能重复加载模型并增加延迟。批量与跨进程模型复用须在目标版本和实际负载下核对。
+服务从 CLI 输出中尽力识别采样步数和匹配请求步数的 tqdm 进度条，识别后更新任务的 `progress` 和 `current_stage`。无法识别时进度保持 `null`。采样进度不包含模型加载和产物校验，任务完成后进度为 1。退出码为 0 且文件存在也需要进一步校验媒体内容。每个 attempt 启动新的 Tela 进程，可能重复加载模型并增加延迟。批量与跨进程模型复用须在目标版本和实际负载下核对。
 
 Phase 2.2 的图片任务只接收一张能实际解码的静态 PNG。尺寸必须等于任务快照中的宽高。后处理通过现有资产事务保存 PNG、SHA256 和媒体元数据，并同时登记任务输出关联。
 
