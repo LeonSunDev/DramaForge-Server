@@ -1,6 +1,6 @@
 # H3 Video 视频任务
 
-Phase 2.3 在现有 Tela CLI 执行器上接入 FL2VA 和 Ref2VA。默认示例提供基础 FL2VA、LightX2V 8 步、基础 Ref2VA 和 Pika 6 步，四个模型均为禁用。配置、CLI 版本与帮助探测、本地模拟测试、Linux 实机记录分别提供独立证据。[v0.5.24 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md) · [v0.5.24 H3 时间轴源码](https://github.com/sfumato-ai/tela/blob/v0.5.24/native/src/models/h3/geometry.cpp)
+Phase 2.3 在现有 Tela CLI 执行器上接入 FL2VA 和 Ref2VA。默认示例提供基础 FL2VA、两种 LightX2V 8 步权重、基础 Ref2VA 和 Pika 6 步。配置、CLI 版本与帮助探测、本地模拟测试、Linux 实机记录分别提供独立证据。[v0.5.24 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md) · [v0.5.24 H3 时间轴源码](https://github.com/sfumato-ai/tela/blob/v0.5.24/native/src/models/h3/geometry.cpp)
 
 ## 配置和 CLI 映射
 
@@ -17,6 +17,8 @@ Phase 2.3 在现有 Tela CLI 执行器上接入 FL2VA 和 Ref2VA。默认示例�
 FL2VA 的三个帧条件模式也可以带普通参考输入：在同一个请求中保留对应 `mode` 和首/尾帧 asset ID，再加入 `reference_asset_ids`（或已启用的 `reference_video_asset_ids`）。服务会把帧条件映射到 `--first-frame` / `--last-frame`，把普通参考按顺序重复映射到 `--ref`。此组合由 Tela v0.5.24 CLI 支持。参考数量由模型配置的限额控制。首帧/尾帧图片不能重复作为普通图片参考。默认 FL2VA 示例开放最多 3 张图片参考、暂不开放参考视频。
 
 服务器复制经验证的图像和媒体文件原始字节。Tela 会按画布宽高比裁剪关键帧，也可能缩放参考图以适配内部限制。预设由服务端绑定。基础版用 Euler、无 LoRA、`--shift 6/3` 和 `--steps`。LightX2V 使用 Euler、8 步、CFG 1、`--shift 6/3` 和固定 Knots。Pika 使用 LCM、6 步、CFG 1、`--shift 12/3` 和对应 Knots。蒸馏配置只传 `--knots`，客户端可提交与预设一致的步数和采样器。负向提示词只开放给已单独验收的基础配置，且 CFG 大于 1。
+
+示例为 768p Turbo 和 ComfyUI 版 Turbo 分别提供模型入口，各自绑定一个 LoRA；Pika Flex 使用 Ref2VA 的 Pika 入口。请将对应权重放在 `model/loras/`，或配置受控本地路径。两个 Turbo 入口使用相同采样预设；非 ComfyUI 权重需确认 Tela 能加载其格式并在目标 GPU 上验收。已有 `models.yaml` 不会随示例自动更新，可从示例复制所需入口。
 
 CLI 使用独立 argv，由子进程读取 attempt 内的提示词文件。输出路径固定为 attempt 的 `output/result.mp4`，设置 `--offline`、`--preview off`、`--metadata none`。`tela.video_execution_timeout_seconds` 和 `DF_TELA__VIDEO_EXECUTION_TIMEOUT_SECONDS` 独立控制视频 CLI 超时，默认 3600 秒。租约释放需要进程组终止及新鲜 NVML 确认。状态不明时保留工作目录及阻塞租约。
 

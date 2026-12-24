@@ -60,7 +60,7 @@ models:
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
 
   - id: h3-fl2va-turbo-int8
-    name: MiniMax H3 FL2VA LightX2V INT8
+    name: MiniMax H3 FL2VA LightX2V ComfyUI INT8
     engine: tela-cli
     family: h3-fl2va
     enabled: true
@@ -69,6 +69,28 @@ models:
     video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
     audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
     lora: loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors
+    preset: lightx2v-8
+    quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
+    vram_budget: auto
+    ram_budget: auto
+    spill_dir: null
+    resources: {requires_gpu: true, exclusive_gpu: true, required_vram_mb: null}
+    modes: [text_to_video, image_to_video, last_frame_to_video, first_last_frame]
+    audio_modes: [generate, none]
+    defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
+    limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 124, max_image_references: 3, max_video_references: 0}
+
+  - id: h3-fl2va-turbo-768p-int8
+    name: MiniMax H3 FL2VA Turbo 8-Step 768p INT8
+    engine: tela-cli
+    family: h3-fl2va
+    enabled: true
+    checkpoint: diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+    text_encoder: text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+    video_vae: vae/minimax_h3_video_vae_int8_convrot.safetensors
+    audio_vae: vae/minimax_h3_audio_vae_fp32.safetensors
+    # Alternative Turbo weights; use one Turbo LoRA per render.
+    lora: loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_bf16.safetensors
     preset: lightx2v-8
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
     vram_budget: auto
