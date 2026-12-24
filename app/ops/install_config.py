@@ -6,7 +6,9 @@ import argparse
 import json
 import os
 import platform
+import re
 import secrets
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -49,9 +51,41 @@ def example_yaml(name: str) -> dict[str, Any]:
     return result
 
 
-def models_example() -> str:
+def initial_vram_budget() -> str | None:
+    """Choose a conservative fixed Tela budget for the smallest visible GPU."""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            check=False, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+
+    totals_mib: list[int] = []
+    for line in result.stdout.splitlines():
+        try:
+            totals_mib.append(int(line.strip()))
+        except ValueError:
+            continue
+    if not totals_mib:
+        return None
+
+    total_gib = round(min(totals_mib) / 1024)
+    reserve_gib = 2 if total_gib <= 16 else 4
+    return f"{max(2, total_gib - reserve_gib)}gb"
+
+
+def models_example(vram_budget: str | None = None) -> str:
     source = Path("configs/models.example.yaml")
     template = source.read_text(encoding="utf-8")
+    if vram_budget is not None:
+        template = re.sub(
+            r"(?m)^(\s*vram_budget:\s*)auto\s*$",
+            rf"\g<1>{vram_budget}",
+            template,
+        )
     return template
 
 
@@ -168,7 +202,15 @@ def initialize(args: argparse.Namespace) -> tuple[Settings, bool]:
 
         planned_models = config.tela.models_file
         if not os.path.lexists(MODELS):
-            draft = stage(MODELS, models_example())
+            vram_budget = initial_vram_budget()
+            draft = stage(MODELS, models_example(vram_budget))
+            if vram_budget is None:
+                print("INFO NVIDIA VRAM was not detected; model budgets remain auto.", flush=True)
+            else:
+                print(
+                    f"INFO Set initial model VRAM budgets to {vram_budget} "
+                    "from the smallest visible NVIDIA GPU.", flush=True,
+                )
             if planned_models is not None and planned_models.resolve() == MODELS.resolve():
                 planned_models = draft
         load_model_profiles(planned_models)

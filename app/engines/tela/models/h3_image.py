@@ -184,7 +184,7 @@ def profile_fingerprint(profile: Schema) -> str:
 class Verification(Schema):
     """Operator attestation for the exact installation and tested modes."""
 
-    cli_version: Literal["0.5.24"]
+    cli_version: Literal["0.5.24", "0.5.26"]
     cli_sha256: Digest
     checkpoint_sha256: Digest
     text_encoder_sha256: Digest

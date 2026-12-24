@@ -63,6 +63,8 @@ from app.storage.maintenance import StorageLock
 from app.tasks.runner import JobRunner
 from app.tasks.service import JobConflict
 
+SUPPORTED_ACCEPTANCE_CLI_VERSIONS = frozenset({"0.5.24", "0.5.26"})
+
 
 class AcceptanceCase(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
@@ -102,11 +104,12 @@ class PreparedCase:
 class AcceptanceEngine(H3Engine):
     """Registered only in the local, storage-locked acceptance process."""
 
-    def __init__(self, catalog: H3Catalog, name: str, gpu_uuid: str, flags: set[str]) -> None:
+    def __init__(self, catalog: H3Catalog, name: str, gpu_uuid: str, flags: set[str], cli_version: str) -> None:
         super().__init__(catalog, include_disabled=True)
         self.name = name
         self.gpu_uuid = gpu_uuid
         self.flags = flags
+        self.cli_version = cli_version
         self.verified_commands: dict[str, list[str]] = {}
 
     def resource_request(self, model_config: dict[str, Any]) -> ResourceRequest:
@@ -244,7 +247,7 @@ async def gpu_sample(monitor: GpuMonitor, gpu_uuid: str) -> dict[str, Any]:
     }
 
 
-def candidate(case: PreparedCase, gpu_uuid: str) -> dict[str, Any]:
+def candidate(case: PreparedCase, gpu_uuid: str, cli_version: str) -> dict[str, Any]:
     shape = parameter_case(case.task, len(case.inputs), case.parameters)
     quant = case.model.settings.quant if isinstance(case.model, H3ImageModel) else case.model.quant
     budget = case.model.settings.vram_budget if isinstance(case.model, H3ImageModel) else case.model.vram_budget
@@ -254,7 +257,7 @@ def candidate(case: PreparedCase, gpu_uuid: str) -> dict[str, Any]:
         key: value for key, value in case.fingerprints.items() if not key.startswith("additional_lora_")
     }
     base = {
-        **lora_fingerprints, "cli_version": "0.5.24", "gpu_uuid": gpu_uuid,
+        **lora_fingerprints, "cli_version": cli_version, "gpu_uuid": gpu_uuid,
         "weight_layout": quantization_layout(case.model), "vram_budget": budget,
         "quantization": quant.model_dump(),
         "profile_sha256": profile_fingerprint(case.model), "parameter_cases": [fingerprint_json(shape)],
@@ -361,7 +364,8 @@ async def execute_case(
         "media_validated": validation, "output_asset_id": asset.id if asset else None,
         "output_bytes": asset.size if asset else None,
         "media_metadata": result_metadata.get("video", asset.metadata_json if asset else None),
-        "passed": passed, "verification_candidate": candidate(prepared, gpu_uuid) if candidate_ready else None,
+        "passed": passed,
+        "verification_candidate": candidate(prepared, gpu_uuid, acceptance.cli_version) if candidate_ready else None,
     }
 
 
@@ -400,12 +404,16 @@ async def run_plan(
         installed_digest = await asyncio.to_thread(catalog.fingerprints, executable, {})
         cli = await probe_cli(local, secrets=secrets)
         report["tela_version"] = cli["version"]
-        if cli["version"] != "0.5.24" or not cli["probes"].get("render_help", {}).get("ok"):
-            raise RuntimeError("Acceptance requires Tela 0.5.24 with working render help")
+        if cli["version"] not in SUPPORTED_ACCEPTANCE_CLI_VERSIONS or not cli["probes"].get("render_help", {}).get("ok"):
+            versions = " or ".join(sorted(SUPPORTED_ACCEPTANCE_CLI_VERSIONS))
+            raise RuntimeError(f"Acceptance requires Tela {versions} with working render help")
         if installed_digest != await asyncio.to_thread(catalog.fingerprints, find_executable(local.executable), {}):
             raise RuntimeError("Tela changed during the version and help probe")
         registry = EngineRegistry()
-        acceptance = AcceptanceEngine(catalog, f"tela-acceptance-{uuid.uuid4()}", gpu_uuid, set(cli["render_flags_observed"]))
+        acceptance = AcceptanceEngine(
+            catalog, f"tela-acceptance-{uuid.uuid4()}", gpu_uuid,
+            set(cli["render_flags_observed"]), cli["version"],
+        )
         registry.register(acceptance)
         runner = JobRunner(sessions, registry, root, gpu_manager=gpu)
         count: dict[str, int] = {}
