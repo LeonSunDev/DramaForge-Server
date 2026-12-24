@@ -21,7 +21,7 @@ DramaForge-Server 是由 Tela CLI 驱动的统一 AI 媒体生成服务，提供
 
 DramaForge-Server 将本地图片和视频推理封装为带身份认证的 HTTP API。客户端可以上传源素材、提交耗时任务、查看进度并下载经过校验的产物。持久化任务队列和 GPU 独占租约负责单机推理调度，为 AI 动画、漫剧、短剧及其他影视内容制作流程提供推理基础设施。
 
-服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器从维护者的阿里云 OSS 镜像下载 Tela v0.5.26 源码 ZIP，并使用其中的 `install.sh`；随后按 NVIDIA 驱动选择 cu128/cu134 CLI 包，优先从 OSS 下载，失败时回退到 GitHub Releases。OSS 镜像提供 v0.5.26 的 Linux 和 Windows 包；本服务安装 Linux 包。安装检查接受 v0.5.24 和 v0.5.26。可按需运行实机测试评估 CLI 和权重。安装器会把确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。下载时会显示已接收字节数；服务端提供文件总大小时也会显示百分比。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 集成仍在计划中，其他客户端已可独立调用 HTTP API。
+服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器从维护者的阿里云 OSS 镜像下载 Tela v0.5.26 源码 ZIP，并使用其中的 `install.sh`；随后按 NVIDIA 驱动选择 cu128/cu134 CLI 包，优先从 OSS 下载，失败时回退到 GitHub Releases。OSS 镜像提供 v0.5.26 的 Linux 和 Windows 包；本服务安装 Linux 包。安装检查接受 v0.5.24 和 v0.5.26。可按需运行实机测试评估 CLI 和权重。安装器会把确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。下载时会显示已接收字节数；服务端提供文件总大小时也会显示百分比。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 通过 HTTP API 接入，其他客户端也可直接调用服务端 API。
 
 ## 为什么使用 DramaForge-Server
 
@@ -36,6 +36,7 @@ DramaForge-Server 将本地图片和视频推理封装为带身份认证的 HTTP
 | --- | --- |
 | **图片生成** | 文生图、单参考图和多参考图生成，保留参考图顺序。支持服务端预设及参数限额、Seed 持久化，以及发布前的 PNG 解码和尺寸校验。 |
 | **视频生成** | FL2VA 支持文生视频、首帧、尾帧和首尾帧条件生成。Ref2VA 支持有序参考输入。两者均支持原生音频和无声输出。Ref2VA 可在明确配置后使用参考视频。独立音频轨也需单独配置，用于没有参考视频的任务。 |
+| **视频后处理** | H3 FaceFix 接受源视频和同步遮罩视频，可选角色参考图；CPU 人脸检测与跨帧跟踪生成羽化遮罩。SeedVR2 对已上传视频执行 2 倍超分。任务复用持久化队列和资产衍生关系。 |
 | **视频时间轴** | 固定 24 fps，帧数须符合 `17k + 5`。时长请求向上对齐到支持的帧数。发布前校验 MP4 的 H.264 编码、尺寸、帧率、帧数、时长和音轨数量。 |
 | **任务调度** | SQLite 持久化队列，支持优先级排序、原子领取、执行所有权和心跳、幂等提交、取消、重试及启动恢复。执行期间采集有界 CLI 日志，客户端可轮询最近的日志和任务事件。 |
 | **GPU 管理** | 通过 NVML 监控 NVIDIA 设备、UUID、空闲显存和计算状态。独占租约和跨进程文件锁协调设备访问。显存条件未满足时任务可等待。进程退出或 GPU 状态无法确认时，调度器可保留阻塞租约。 |
@@ -81,6 +82,7 @@ flowchart TD
 | FL2VA LightX2V 8-step · `h3-fl2va-turbo-int8` | 视频 | 同 FL2VA，使用 LightX2V LoRA 预设 | H3 FL2VA / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
 | MiniMax H3 Ref2VA INT8 · `h3-ref2va-int8` | 视频 | 单个或多个有序参考输入 | H3 Ref2VA / Tela CLI | 已实现 · 本地模拟推理测试 | 待验收 |
 | Ref2VA Pika 6-step · `h3-ref2va-pika-int8` | 视频 | 同 Ref2VA，使用 Pika LoRA 预设 | H3 Ref2VA / Tela CLI | 已实现 · 示例配置已在本地校验 | 待验收 |
+| SeedVR2 3B INT8 / 7B Sharp FP16 · `seedvr2-3b-int8` / `seedvr2-7b-sharp-fp16` | 视频后处理 | 2 倍视频超分 | Tela CLI `--upscaler` | 已接入 · 示例配置默认关闭 | 待验收 |
 
 **已实现（Implemented）**指服务端适配器和预设已实现。**本地测试（Locally Tested）**涵盖配置校验和模拟 CLI、模拟 GPU 执行，可生成用于测试的 PNG 和 MP4。**实机验收（Hardware Verified）**可在目标 Linux 环境运行真实推理并保存测试报告。服务运行无需验收记录。RTX 3080 Ti 12 GB 和 RTX 4090 24 GB 均可作为目标，项目不强制要求其中任一型号。**计划中（Planned）**的功能见[开发路线](#开发路线)。
 
@@ -202,6 +204,7 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 | 服务和引擎状态 | `GET /v1/system/info`、`GET /v1/capabilities`、`GET /v1/engines/tela/status` |
 | 模型列表和能力卡 | `GET /v1/models`、`GET /v1/models/{model_id}` |
 | 生成图片与视频 | `POST /v1/images/generations`、`POST /v1/videos/generations` |
+| 人脸遮罩、H3 视频人脸修复、SeedVR2 超分 | `POST /v1/videos/face-masks`、`POST /v1/videos/face-fix`、`POST /v1/videos/upscale` |
 | 任务列表和详情 | `GET /v1/jobs`、`GET /v1/jobs/{job_id}` |
 | 取消和重试 | `POST /v1/jobs/{job_id}/cancel`、`POST /v1/jobs/{job_id}/retry` |
 | 执行记录、日志和主产物 | `GET /v1/jobs/{job_id}/attempts`、`GET /v1/jobs/{job_id}/logs`、`GET /v1/jobs/{job_id}/content` |
@@ -335,15 +338,15 @@ DramaForge-Server/
 - [x] Tela CLI 执行引擎
 - [x] H3 Image 适配器
 - [x] H3 Video 适配器
+- [x] H3 FaceFix（调用方提供源视频和同步遮罩）
+- [x] SeedVR2 视频超分接入
 - [x] 部署和运维工具
+- [x] DramaForge Desktop API 集成
 - [ ] 按需进行 Linux GPU 实机验收
 - [ ] 真实图片和视频生成基准测试
-- [ ] 视频人脸检测和跟踪
-- [ ] 时序人脸遮罩生成
-- [ ] H3 FaceFix 集成
-- [ ] SeedVR2 视频超分
+- [x] 视频人脸检测和跟踪
+- [x] 时序人脸遮罩生成
 - [ ] 批量推理优化
-- [ ] DramaForge Desktop 集成
 
 ## 项目文档
 
@@ -352,7 +355,8 @@ DramaForge-Server/
 | 部署与运维 | [Linux 单机部署](docs/deployment-linux.md) · [数据库迁移](docs/database-migrations.md) |
 | 媒体与调度 | [媒体资产](docs/media-assets.md) · [持久化任务调度](docs/job-scheduler.md) · [GPU 调度](docs/gpu-scheduler.md) |
 | 推理配置 | [Tela CLI 集成](docs/tela-cli.md) · [Tela CLI 能力](docs/tela-cli-capabilities.md) · [H3 Image](docs/h3-image.md) · [H3 Video](docs/h3-video.md) |
-| 验收情况 | [Phase 1 验收](docs/phase1-acceptance.md) · [Phase 2 Linux 实机验收](docs/phase2-acceptance.md) · [Phase 2 开发状态](PHASE2_STATUS.md) |
+| 视频后处理 | [H3 FaceFix 与 SeedVR2](docs/video-postprocessing.md) · [视频人脸跟踪与遮罩](docs/face-masks.md) |
+| 验收情况 | [Phase 1 验收](docs/phase1-acceptance.md) · [Phase 2 Linux 实机验收](docs/phase2-acceptance.md) · [Phase 2 开发状态](PHASE2_STATUS.md) · [Phase 3 视频后处理](PHASE3_STATUS.md) |
 
 ## 安全说明
 

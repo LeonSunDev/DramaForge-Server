@@ -21,7 +21,7 @@ Self-hosted, local-first inference for DramaForge Desktop and any application th
 
 DramaForge-Server exposes local image and video inference through an authenticated HTTP API. Clients can upload source media, submit long-running jobs, monitor progress, and download validated results. A persistent queue and exclusive GPU leases coordinate inference on a single server. The service provides infrastructure for animation, motion comics, short dramas, and other video production workflows.
 
-DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. When no Tela CLI is found, the Linux GPU installer fetches Tela's v0.5.26 source ZIP from the maintainer's Alibaba OSS mirror and uses its `install.sh`; it then gets the selected cu128/cu134 CLI archive from the OSS mirror when available, falling back to GitHub Releases. The OSS mirror provides v0.5.26 Linux and Windows packages; this server installer uses the Linux archive. Installed CLI versions v0.5.24 and v0.5.26 pass the installer checks. Hardware acceptance is optional for inference. The installer saves the verified absolute executable path to `.env` as `DF_TELA__EXECUTABLE`. An existing incompatible CLI is left in place. The installer never downloads model weights or starts `tela serve`. The service has no dependency on a separate Tela Server. Desktop integration is planned, and other clients can already use the HTTP API.
+DramaForge-Server launches Tela CLI subprocesses directly with locally installed weights. When no Tela CLI is found, the Linux GPU installer fetches Tela's v0.5.26 source ZIP from the maintainer's Alibaba OSS mirror and uses its `install.sh`; it then gets the selected cu128/cu134 CLI archive from the OSS mirror when available, falling back to GitHub Releases. The OSS mirror provides v0.5.26 Linux and Windows packages; this server installer uses the Linux archive. Installed CLI versions v0.5.24 and v0.5.26 pass the installer checks. Hardware acceptance is optional for inference. The installer saves the verified absolute executable path to `.env` as `DF_TELA__EXECUTABLE`. An existing incompatible CLI is left in place. The installer never downloads model weights or starts `tela serve`. The service has no dependency on a separate Tela Server. DramaForge Desktop integrates through the HTTP API, which other clients can also call directly.
 
 ## Why DramaForge-Server
 
@@ -36,6 +36,7 @@ DramaForge-Server launches Tela CLI subprocesses directly with locally installed
 | --- | --- |
 | **Image generation** | Text-to-image and single- or multi-reference image generation with ordered references. Server-defined presets and limits, persisted seeds, and PNG decoding and dimension checks before publication. |
 | **Video generation** | FL2VA handles text, first-frame, last-frame, and first-and-last-frame conditioning. Ref2VA handles ordered references. Both support native audio or silent output. An explicitly configured Ref2VA profile can use video references. A separate configuration can use a single external audio track without video references. |
+| **Video post-processing** | H3 FaceFix accepts a source video and synchronized mask video, with optional identity references. CPU face tracking generates feathered masks. SeedVR2 upscales an uploaded video by 2x. Jobs reuse the persistent queue and asset derivations. |
 | **Video timeline** | Fixed 24 fps and `17k + 5` frames. A duration request rounds up to a supported frame count. MP4 validation checks H.264, dimensions, frame rate, frame count, duration, and audio stream count. |
 | **Job scheduling** | Persistent SQLite queue with priority ordering, atomic claims, attempt ownership and heartbeats, idempotent submission, cancellation, retry, and startup recovery. The runner captures bounded CLI logs during execution and exposes recent output and job events through polling. |
 | **GPU management** | NVML monitoring of NVIDIA devices, UUIDs, free VRAM, and compute state. Exclusive leases and cross-process file locks coordinate device use. Jobs can wait for eligible VRAM. The scheduler can retain a blocking lease if process termination or GPU state is uncertain. |
@@ -158,7 +159,7 @@ Use the returned `job_id` with the [status and download commands](#check-cancel-
 
 A successful installation confirms the base service and diagnostics. New model profiles start enabled. Enable the Tela engine in the service configuration.
 
-The model root is `model/` in the project directory. When a mount is supplied, the installer searches it for the filenames in the configured profiles and links them into `model/diffusion_models/`, `model/text_encoders/`, `model/vae/`, and `model/loras/`. The mount may have any directory structure. No weights are copied. Missing files and duplicate matches are reported; existing files and links are preserved. Without a mount input, model linking is skipped. When it first creates `models.yaml`, the installer sets an initial VRAM budget from the smallest visible NVIDIA GPU; it leaves budgets at `auto` if no GPU is detected. Git ignores model files.
+The model root is `model/` in the project directory. When a mount is supplied, the installer searches it for the filenames in the configured profiles and links them into `model/diffusion_models/`, `model/text_encoders/`, `model/vae/`, `model/loras/`, and `model/upscale_models/`. The mount may have any directory structure. No weights are copied. Missing files and duplicate matches are reported; existing files and links are preserved. Without a mount input, model linking is skipped. When it first creates `models.yaml`, the installer sets an initial VRAM budget from the smallest visible NVIDIA GPU; it leaves budgets at `auto` if no GPU is detected. Git ignores model files.
 
 1. Provision a supported NVIDIA driver. The installer checks Tela candidates in this order: `--tela-bin`, configured `DF_TELA__EXECUTABLE`, PATH, `$HOME/.local/bin/tela`, `/usr/local/bin/tela`, then managed tool directories. Every candidate must exist and pass version, top-level help, and `render --help` checks. Installer checks accept v0.5.24 and v0.5.26. After installation, the verified absolute path is saved to project `.env` as `DF_TELA__EXECUTABLE` for the service and later diagnostics. Model mappings target v0.5.24; check compatibility when using v0.5.26. Existing unsupported binaries are not replaced; use `--install-tela` to add an isolated installation or `--skip-tela` for base service setup.
 2. Edit the generated `models.yaml` to match the installed weights. Follow the [Phase 2 Linux acceptance guide](docs/phase2-acceptance.md) for the exact target GPU, binary, weights, and request combinations.
@@ -202,6 +203,7 @@ Every `/v1` route uses `Authorization: Bearer <DF_API_KEY>`. Health, readiness, 
 | Service and engine status | `GET /v1/system/info`, `GET /v1/capabilities`, `GET /v1/engines/tela/status` |
 | Model list and capability card | `GET /v1/models`, `GET /v1/models/{model_id}` |
 | Image and video generation | `POST /v1/images/generations`, `POST /v1/videos/generations` |
+| Face masks, H3 FaceFix and SeedVR2 upscaling | `POST /v1/videos/face-masks`, `POST /v1/videos/face-fix`, `POST /v1/videos/upscale` |
 | Job list and status | `GET /v1/jobs`, `GET /v1/jobs/{job_id}` |
 | Cancel and retry | `POST /v1/jobs/{job_id}/cancel`, `POST /v1/jobs/{job_id}/retry` |
 | Attempts, logs, and primary output | `GET /v1/jobs/{job_id}/attempts`, `GET /v1/jobs/{job_id}/logs`, `GET /v1/jobs/{job_id}/content` |
@@ -335,15 +337,15 @@ For schema changes, point the configuration at a development database, generate 
 - [x] Tela CLI execution engine
 - [x] H3 Image adapter
 - [x] H3 Video adapters
+- [x] H3 FaceFix (caller-supplied source video and synchronized mask)
+- [x] SeedVR2 video upscaling integration
 - [x] Deployment and operations tools
+- [x] DramaForge Desktop API integration
 - [ ] Linux GPU hardware validation by GPU UUID and budget
 - [ ] Real-world image and video generation benchmarks
-- [ ] Video face detection and tracking
-- [ ] Temporal face mask generation
-- [ ] H3 FaceFix integration
-- [ ] SeedVR2 video upscaling
+- [x] Video face detection and tracking
+- [x] Temporal face mask generation
 - [ ] Batch inference optimization
-- [ ] DramaForge Desktop integration
 
 ## Documentation
 
@@ -352,7 +354,8 @@ For schema changes, point the configuration at a development database, generate 
 | Deploy and operate | [Linux deployment](docs/deployment-linux.md) · [Database migrations](docs/database-migrations.md) |
 | Media and scheduling | [Media assets](docs/media-assets.md) · [Job scheduler](docs/job-scheduler.md) · [GPU scheduler](docs/gpu-scheduler.md) |
 | Configure inference | [Tela CLI integration](docs/tela-cli.md) · [Tela CLI capabilities](docs/tela-cli-capabilities.md) · [H3 Image](docs/h3-image.md) · [H3 Video](docs/h3-video.md) |
-| Review validation | [Phase 1 acceptance](docs/phase1-acceptance.md) · [Phase 2 Linux acceptance](docs/phase2-acceptance.md) · [Phase 2 development status](PHASE2_STATUS.md) |
+| Video post-processing | [H3 FaceFix and SeedVR2](docs/video-postprocessing.md) · [Face tracking and masks](docs/face-masks.md) |
+| Review validation | [Phase 1 acceptance](docs/phase1-acceptance.md) · [Phase 2 Linux acceptance](docs/phase2-acceptance.md) · [Phase 2 development status](PHASE2_STATUS.md) · [Phase 3 post-processing status](PHASE3_STATUS.md) |
 
 ## Security
 

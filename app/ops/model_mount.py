@@ -16,6 +16,7 @@ import yaml
 
 from app.engines.tela.models.catalog import load_model_profiles
 from app.engines.tela.models.h3_image import H3ImageModel
+from app.engines.tela.models.postprocessing import upscaler_profiles
 from app.ops import OpsError
 
 
@@ -127,6 +128,9 @@ def normalize_legacy_model_paths(models_file: Path | None) -> Path | None:
         add((row.get("settings") or {}).get("image_vae_path"), "vae")
         for lora in row.get("additional_loras") or []:
             add(lora.get("path"), "loras")
+    for row in data.get("upscalers", []):
+        add(row.get("checkpoint"), "upscale_models")
+        add(row.get("vae"), "vae")
     if not replacements:
         return None
     if models_file.is_symlink() or models_file.resolve() != Path("models.yaml").resolve():
@@ -173,6 +177,11 @@ def _requirements(models_file: Path | None) -> dict[str, set[str]]:
                 name = Path(value).name
                 if name not in {"", ".", ".."}:
                     required.setdefault(category, set()).add(name)
+    for model in upscaler_profiles(models_file).values():
+        for category, value in (("upscale_models", model.checkpoint), ("vae", model.vae)):
+            name = Path(value).name
+            if name not in {"", ".", ".."}:
+                required.setdefault(category, set()).add(name)
     return required
 
 

@@ -1,6 +1,6 @@
 models:
   # Weight paths are relative to the project's model/ directory. The installer
-  # can link existing mounted weights into diffusion_models/, text_encoders/, vae/, and loras/.
+  # can link existing mounted weights into diffusion_models/, text_encoders/, vae/, loras/, and upscale_models/.
   # Starting suggestions by reported VRAM capacity: 8→6 GiB, 12→10 GiB,
   # 16→14 GiB, 24→20 GiB. Other cards use free VRAM minus a reserve.
   # These are initial budgets. Adjust them for the target GPU and workload.
@@ -148,3 +148,29 @@ models:
     audio_modes: [generate, none]
     defaults: {width: 768, height: 512, frames: 73, cfg: 1.0, audio_mode: generate, crf: 16, video_codec: libx264}
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 3, max_reference_side: 8192, max_reference_pixels: 67108864, max_reference_video_seconds: 15, max_total_reference_video_seconds: 15}
+
+upscalers:
+  # Optional post-processing profiles. Install these weights separately; the server never downloads them.
+  - id: seedvr2-3b-int8
+    name: SeedVR2 3B INT8 Video Upscaler
+    family: seedvr2
+    enabled: false
+    checkpoint: upscale_models/seedvr2_3b_int8_convrot.safetensors
+    vae: vae/seedvr2_ema_vae_fp16.safetensors
+    quant: auto
+    vram_budget: auto
+    required_vram_mb: null
+    max_duration_seconds: 120
+    max_side: 2048
+
+  - id: seedvr2-7b-sharp-fp16
+    name: SeedVR2 7B Sharp FP16 Video Upscaler
+    family: seedvr2
+    enabled: false
+    checkpoint: upscale_models/seedvr2_7b_sharp_fp16.safetensors
+    vae: vae/seedvr2_ema_vae_fp16.safetensors
+    quant: auto
+    vram_budget: auto
+    required_vram_mb: null
+    max_duration_seconds: 120
+    max_side: 2048

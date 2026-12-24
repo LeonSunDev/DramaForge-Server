@@ -32,6 +32,7 @@ def arguments() -> argparse.Namespace:
         epilog="Existing server settings are preserved and conflicts must be edited explicitly. Tela paths are confirmed with version and help checks.",
     )
     parser.add_argument("--gpu", action="store_true", help="Install NVML dependencies (Linux defaults to production)")
+    parser.add_argument("--face", action="store_true", help="Install CPU face detection and mask dependencies")
     parser.add_argument("--dev", action="store_true", help="Install development and test dependencies")
     parser.add_argument("--check", action="store_true", help="Run read-only diagnostics in the existing virtual environment")
     parser.add_argument("--start", action="store_true", help="Start in the background and verify health and readiness")
@@ -105,7 +106,7 @@ def prepare_environment(args: argparse.Namespace) -> None:
             [sys.executable, "-m", "venv", *without_pip, str(VENV)],
             "Could not create .venv. Install the Python venv/ensurepip package for your interpreter.",
         )
-    extras = [name for name in ("gpu", "dev") if getattr(args, name)]
+    extras = [name for name in ("gpu", "face", "dev") if getattr(args, name)]
     package = f".[{','.join(extras)}]" if extras else "."
     if uv:
         command = [uv, "pip", "install", "--python", str(PYTHON)]

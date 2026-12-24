@@ -15,6 +15,9 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.api.v1.images import submit_image
+from app.api.v1.postprocessing import (
+    FaceFixRequest, FaceMaskRequest, SeedVR2Request, submit_face_fix, submit_face_mask, submit_seedvr2,
+)
 from app.api.v1.videos import submit_video
 from app.config.settings import settings
 from app.database import (
@@ -30,10 +33,12 @@ from app.database import (
 )
 from app.database.revisions import assert_database_current
 from app.engines.base import EngineRegistry, MockEngine
+from app.engines.face_mask import FaceMaskEngine, face_mask_available, face_mask_config
 from app.engines.tela.capabilities import installation_status
 from app.engines.tela.models.catalog import H3Catalog, H3Engine, load_model_profiles
 from app.engines.tela.models.h3_image import ImageRequest
 from app.engines.tela.models.h3_video import VideoRequest
+from app.engines.tela.models.postprocessing import upscaler_profiles
 from app.engines.tela.progress import read_attempt_log
 from app.gpu.leases import LeaseStore
 from app.gpu.manager import GpuManager, lease_info
@@ -88,14 +93,19 @@ async def lifespan(app: FastAPI):
         job_service = JobService(Session)
         await job_service.recover_incomplete()
         app.state.engines = EngineRegistry()
+        app.state.engines.register(FaceMaskEngine(settings.ffmpeg_binary, settings.face_masks))
         if settings.environment in {'development', 'test'}:
             app.state.engines.register(MockEngine())
         h3_models = await anyio.to_thread.run_sync(load_model_profiles, settings.tela.models_file)
+        seedvr2_models = await anyio.to_thread.run_sync(upscaler_profiles, settings.tela.models_file)
         app.state.h3_catalog = catalog = H3Catalog(
-            settings.tela, gpu, h3_models, secrets=(settings.api_key, settings.database_url, settings.tela_url),
+            settings.tela, gpu, h3_models, upscalers=seedvr2_models,
+            secrets=(settings.api_key, settings.database_url, settings.tela_url),
         )
         tela_engine = H3Engine(catalog)
-        if settings.tela.enabled and any(model.enabled for model in h3_models.values()):
+        if settings.tela.enabled and any(
+            model.enabled for model in (*h3_models.values(), *seedvr2_models.values())
+        ):
             app.state.engines.register(tela_engine)
         app.state.scheduler = JobRunner(
             Session,
@@ -153,9 +163,11 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
         sample = await gpu_monitor.snapshot()
         catalog: H3Catalog = app.state.h3_catalog
         h3_models = await catalog.describe_all()
-        h3_available = any(row['availability'] == 'available' for row in h3_models)
         images = [row for row in h3_models if row['family'] == 'h3-image']
-        videos = [row for row in h3_models if row['family'] != 'h3-image']
+        videos = [row for row in h3_models if row['family'] in {'h3-fl2va', 'h3-ref2va'}]
+        upscalers = [row for row in h3_models if row['family'] == 'seedvr2']
+        inference_available = any(row['availability'] == 'available' for row in h3_models)
+        masks_available = await anyio.to_thread.run_sync(face_mask_available, settings.ffmpeg_binary, settings.face_masks)
 
         def execution_state(rows: list[dict[str, Any]]) -> str:
             return 'available' if any(row['availability'] == 'available' for row in rows) else (
@@ -167,30 +179,40 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
             'tela': await present_tela(h3_models),
             'h3_image': {'implemented': True, 'documented': True, 'models': images},
             'h3_video': {'implemented': True, 'documented': True, 'models': videos},
+            'video_postprocessing': {
+                'h3_face_fix': 'implemented', 'seedvr2': 'implemented', 'models': upscalers,
+                'face_masks': {'implemented': True, 'available': masks_available,
+                               'detector': face_mask_config(settings.face_masks)['detector']},
+            },
             'gpu': {
                 'available': sample.nvml_available and bool(sample.devices),
-                'scheduler_enabled': settings.gpu.enabled, 'inference_available': h3_available,
+                'scheduler_enabled': settings.gpu.enabled, 'inference_available': inference_available,
             },
             'features': {
                 'media_assets': 'implemented', 'single_range_download': 'implemented',
                 'durable_jobs': 'implemented', 'exclusive_gpu_scheduling': 'implemented',
                 'tela_cli_executor': 'implemented', 'h3_image_api': 'implemented', 'h3_video_api': 'implemented',
+                'h3_face_fix_api': 'implemented', 'seedvr2_video_upscaler': 'implemented',
+                'video_face_tracking': 'implemented', 'temporal_face_masks': 'implemented',
             },
             'execution': {
                 'mock': 'available' if 'mock' in registry.names() else 'disabled',
-                'tela': execution_state(h3_models), 'h3_image': execution_state(images),
-                'h3_video': execution_state(videos), 'h3_face_fix': 'not_implemented',
-                'seedvr2': 'not_implemented',
+                'tela': execution_state(images + videos + upscalers), 'h3_image': execution_state(images),
+                'h3_video': execution_state(videos),
+                'h3_face_fix': execution_state([row for row in videos if row['family'] == 'h3-ref2va']),
+                'seedvr2': execution_state(upscalers),
+                'face_masks': 'available' if masks_available else 'unavailable',
             },
             'validation': {
                 'gpu_hardware': 'detected' if sample.nvml_available and sample.devices else 'unavailable',
-                'tela_integration': 'configured' if h3_available else 'unavailable',
+                'tela_integration': 'configured' if inference_available else 'unavailable',
             },
         }
     async def present_tela(h3_models: list[dict[str, Any]]) -> dict[str, Any]:
         status = await anyio.to_thread.run_sync(installation_status, settings.tela)
         status['h3_image_models'] = [row for row in h3_models if row['family'] == 'h3-image']
-        status['h3_video_models'] = [row for row in h3_models if row['family'] != 'h3-image']
+        status['h3_video_models'] = [row for row in h3_models if row['family'] in {'h3-fl2va', 'h3-ref2va'}]
+        status['upscaler_models'] = [row for row in h3_models if row['family'] == 'seedvr2']
         if h3_models:
             status['operation_mapping'] = 'implemented'
         if any(row['availability'] == 'available' for row in h3_models):
@@ -227,7 +249,8 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
         h3_models = await catalog.describe_all()
         async with Session() as db:
             rows = await db.scalars(select(ModelRecord))
-            return {'data': h3_models + [present_model(row) for row in rows if row.id not in catalog.models]}
+            configured_ids = set(catalog.models) | set(catalog.upscalers)
+            return {'data': h3_models + [present_model(row) for row in rows if row.id not in configured_ids]}
 
     def present_model(row: ModelRecord) -> dict[str, Any]:
         registry: EngineRegistry = app.state.engines
@@ -242,6 +265,8 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
         catalog: H3Catalog = app.state.h3_catalog
         if model_id in catalog.models:
             return await catalog.describe(catalog.models[model_id])
+        if model_id in catalog.upscalers:
+            return await catalog.describe_upscaler(catalog.upscalers[model_id])
         async with Session() as db:
             row = await db.get(ModelRecord, model_id)
             if not row: raise HTTPException(404, 'Model not found')
@@ -409,6 +434,29 @@ def create_app(*, gpu_monitor: GpuMonitor | None = None) -> FastAPI:
         idempotency_key: str | None = Header(default=None, alias='Idempotency-Key', min_length=1, max_length=255),
     ) -> dict[str, Any]:
         return await submit_video(app.state.h3_catalog, Session, settings.storage_root, body, idempotency_key)
+
+    @app.post('/v1/videos/face-fix', status_code=202, dependencies=[Depends(require_auth)])
+    async def face_fix(
+        body: FaceFixRequest,
+        idempotency_key: str | None = Header(default=None, alias='Idempotency-Key', min_length=1, max_length=255),
+    ) -> dict[str, object]:
+        return await submit_face_fix(app.state.h3_catalog, Session, settings.storage_root, body, idempotency_key)
+
+    @app.post('/v1/videos/face-masks', status_code=202, dependencies=[Depends(require_auth)])
+    async def generate_face_mask(
+        body: FaceMaskRequest,
+        idempotency_key: str | None = Header(default=None, alias='Idempotency-Key', min_length=1, max_length=255),
+    ) -> dict[str, object]:
+        return await submit_face_mask(
+            Session, settings.storage_root, settings.ffmpeg_binary, settings.face_masks, body, idempotency_key,
+        )
+
+    @app.post('/v1/videos/upscale', status_code=202, dependencies=[Depends(require_auth)])
+    async def upscale_video(
+        body: SeedVR2Request,
+        idempotency_key: str | None = Header(default=None, alias='Idempotency-Key', min_length=1, max_length=255),
+    ) -> dict[str, object]:
+        return await submit_seedvr2(app.state.h3_catalog, Session, settings.storage_root, body, idempotency_key)
 
     @app.post('/v1/dev/mock-jobs', dependencies=[Depends(require_auth)])
     async def submit(

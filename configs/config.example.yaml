@@ -38,6 +38,10 @@ media:
   max_image_pixels: 67108864
   max_video_duration_seconds: 600
   max_audio_duration_seconds: 1800
+face_masks:
+  # Optional local OpenCV Zoo YuNet ONNX model. Null uses the bundled Haar cascade.
+  yunet_model: null
+  score_threshold: 0.85
 scheduler:
   max_attempts: 3
   execution_timeout_seconds: 900

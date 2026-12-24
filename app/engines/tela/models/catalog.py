@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 from app.config.settings import TelaSettings
-from app.engines.base import EngineExecutionError, EngineResult, ExecutionContext, ImageOutput
+from app.engines.base import EngineExecutionError, EngineResult, ExecutionContext, ImageOutput, OutputDerivation
 from app.engines.tela.command_builder import find_executable, model_file
 from app.engines.tela.engine import TelaCliEngine
 from app.engines.tela.executor import CliExecutor
@@ -33,6 +33,15 @@ from app.engines.tela.models.h3_video import (
     VideoParameters,
     video_operations,
 )
+from app.engines.tela.models.postprocessing import (
+    FACE_FIX_TASK,
+    SEEDVR2_TASK,
+    SeedVR2Parameters,
+    SeedVR2Profile,
+    face_fix_operations,
+    seedvr2_operations,
+    upscaler_dependencies,
+)
 from app.gpu.budgets import parse_vram_budget_mb
 from app.gpu.manager import GpuManager
 from app.gpu.resources import ResourceRequest
@@ -45,7 +54,8 @@ def load_model_profiles(path: Path | None) -> dict[str, ModelProfile]:
     if path is None:
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != {"models"} or not isinstance(data["models"], list):
+    if (not isinstance(data, dict) or not set(data) <= {"models", "upscalers"}
+            or "models" not in data or not isinstance(data["models"], list)):
         raise ValueError("Model configuration requires a models list")
     profiles: dict[str, ModelProfile] = {}
     for row in data["models"]:
@@ -126,11 +136,14 @@ class ModelStatus:
 class H3Catalog:
     def __init__(
         self, config: TelaSettings, gpu: GpuManager, models: dict[str, ModelProfile],
-        *, secrets: tuple[str, ...] = (),
+        *, upscalers: dict[str, SeedVR2Profile] | None = None, secrets: tuple[str, ...] = (),
     ) -> None:
         self.config = config
         self.gpu = gpu
         self.models = models
+        self.upscalers = upscalers or {}
+        if set(models).intersection(self.upscalers):
+            raise ValueError("H3 and upscaler model IDs must be unique")
         self.secrets = secrets
         self._digests: dict[Path, tuple[tuple[int, int, int, int, int], str]] = {}
 
@@ -232,6 +245,12 @@ class H3Catalog:
                 "supports_last_frame": any(KEYFRAMES[mode][1] for mode in model.modes),
                 "supports_multi_reference_image": has_reference_mode and model.limits.max_image_references >= 2,
                 "supports_reference_video": has_reference_mode and model.limits.max_video_references > 0,
+                "supports_face_fix": model.family == "h3-ref2va" and state.available,
+                "face_fix": {
+                    "requires_source_video": True, "requires_synchronized_mask_video": True,
+                    "accepts_reference_images": model.family == "h3-ref2va",
+                    "automatic_face_detection": False,
+                } if model.family == "h3-ref2va" else None,
                 "supports_mixed_keyframe_references": any(any(KEYFRAMES[mode]) for mode in model.modes)
                     and bool(model.limits.max_image_references or model.limits.max_video_references),
                 "available_loras": [{"id": lora.id, "name": lora.name, "strength": lora.strength} for lora in loras],
@@ -277,15 +296,63 @@ class H3Catalog:
         }
 
     async def describe_all(self) -> list[dict[str, Any]]:
-        return [await self.describe(model) for model in self.models.values()]
+        descriptions = [await self.describe(model) for model in self.models.values()]
+        descriptions.extend([await self.describe_upscaler(model) for model in self.upscalers.values()])
+        return descriptions
+
+    async def upscaler_status(self, model: SeedVR2Profile) -> ModelStatus:
+        sample = await self.gpu.monitor.snapshot()
+        gpu_available = bool(
+            self.gpu.config.enabled and sample.nvml_available
+            and any(self.gpu.allowed(device) for device in sample.devices)
+        )
+        dependencies = await asyncio.to_thread(upscaler_dependencies, self.config, model)
+        executable = None
+        try:
+            executable = await asyncio.to_thread(find_executable, self.config.executable)
+        except EngineExecutionError:
+            pass
+        status = ModelStatus("TELA_NOT_CONFIGURED", executable is not None,
+                             all(path is not None for path in dependencies.values()), gpu_available)
+        if not self.config.enabled or not model.enabled:
+            return status
+        if executable is None:
+            return replace(status, reason="TELA_NOT_INSTALLED")
+        if not status.weights_present:
+            return replace(status, reason="TELA_WEIGHTS_UNAVAILABLE")
+        if not gpu_available:
+            return replace(status, reason="TELA_GPU_UNAVAILABLE")
+        return replace(status, reason=None)
+
+    async def describe_upscaler(self, model: SeedVR2Profile) -> dict[str, Any]:
+        state = await self.upscaler_status(model)
+        return {
+            "id": model.id, "name": model.name, "engine": "tela-cli", "family": model.family,
+            "enabled": model.enabled, "tasks": [SEEDVR2_TASK],
+            "available_tasks": [SEEDVR2_TASK] if state.available else [],
+            "scale_factors": [2], "quantization": model.quant, "vram_budget": model.vram_budget,
+            "configured_limits": {
+                "max_duration_seconds": model.max_duration_seconds, "max_side": model.max_side,
+            },
+            "availability": "available" if state.available else "unavailable", "reason": state.reason,
+            "implemented": True, "documented": True, "cli_version_target": "0.5.24",
+            "cli_present": state.cli_present, "weights_present": state.weights_present,
+            "gpu_available": state.gpu_available, "real_inference": "not_tracked",
+        }
 
 
 class H3Engine(TelaCliEngine):
     def __init__(self, catalog: H3Catalog, *, include_disabled: bool = False) -> None:
         super().__init__(
             catalog.config, catalog.gpu.monitor,
-            {**h3_operations(catalog.config), **video_operations(catalog.config)},
-            {model.id: Path(model.checkpoint) for model in catalog.models.values() if model.enabled or include_disabled},
+            {
+                **h3_operations(catalog.config), **video_operations(catalog.config),
+                **face_fix_operations(catalog.config), **seedvr2_operations(catalog.config),
+            },
+            {
+                **{model.id: Path(model.checkpoint) for model in catalog.models.values() if model.enabled or include_disabled},
+                **{model.id: Path(model.checkpoint) for model in catalog.upscalers.values() if model.enabled or include_disabled},
+            },
             secrets=catalog.secrets, gpu_settings=catalog.gpu.config,
         )
         self.catalog = catalog
@@ -295,10 +362,12 @@ class H3Engine(TelaCliEngine):
         )
 
     def executor_for(self, context: ExecutionContext) -> CliExecutor:
-        return self.video_executor if context.job_type in KEYFRAMES else self.executor
+        return self.video_executor if context.job_type in KEYFRAMES or context.job_type in {
+            FACE_FIX_TASK, SEEDVR2_TASK,
+        } else self.executor
 
     def runner_timeout_for(self, task: str) -> float:
-        if task in KEYFRAMES:
+        if task in KEYFRAMES or task in {FACE_FIX_TASK, SEEDVR2_TASK}:
             return self.config.video_execution_timeout_seconds + self.config.termination_grace_seconds + 20
         return self.runner_timeout_seconds
 
@@ -317,11 +386,29 @@ class H3Engine(TelaCliEngine):
         return request
 
     async def execute(self, context: ExecutionContext) -> EngineResult:
+        upscaler = self.catalog.upscalers.get(context.model_id)
+        if context.job_type == SEEDVR2_TASK:
+            if upscaler is None or upscaler.snapshot() != context.model_config:
+                raise EngineExecutionError("TELA_MODEL_CHANGED", "The submitted SeedVR2 profile is no longer installed")
+            status = await self.catalog.upscaler_status(upscaler)
+            if not status.available:
+                raise EngineExecutionError(status.reason or "TELA_NOT_CONFIGURED", "SeedVR2 installation is not ready")
+            params = SeedVR2Parameters.model_validate(context.parameters)
+            result = await super().execute(context)
+            return replace(result, video_output=VideoOutput(
+                params.output_width, params.output_height, params.frames, params.source_fps,
+                "preserve", expected_audio_stream_count=params.audio_stream_count,
+                expected_duration_seconds=params.duration_seconds,
+            ), derivations={
+                result.output_files[0]: OutputDerivation(params.video_asset_id, "seedvr2_upscale"),
+            })
         model = self.catalog.models.get(context.model_id)
         snapshot = {key: value for key, value in context.model_config.items() if key != "verification"}
         if model is None or model.snapshot() != snapshot:
             raise EngineExecutionError("TELA_MODEL_CHANGED", "The submitted H3 Image profile is no longer installed")
         if isinstance(model, H3VideoModel):
+            if context.job_type == FACE_FIX_TASK:
+                return await self.execute_face_fix(model, context)
             return await self.execute_video(model, context)
         if context.job_type != TASK_TYPES[min(len(context.input_paths), 2)]:
             raise EngineExecutionError("INVALID_PARAMETERS", "Image task does not match its reference count")
@@ -332,6 +419,23 @@ class H3Engine(TelaCliEngine):
         model.validate_limits(request.width, request.height, request.steps, request.cfg, len(context.input_paths))
         result = await super().execute(context)
         return replace(result, image_output=ImageOutput(width=request.width, height=request.height))
+
+    async def execute_face_fix(self, model: H3VideoModel, context: ExecutionContext) -> EngineResult:
+        from app.engines.tela.models.postprocessing import FaceFixParameters
+
+        params = FaceFixParameters.model_validate(context.parameters)
+        status = await self.catalog.status(model)
+        if model.family != "h3-ref2va" or not status.available:
+            raise EngineExecutionError(
+                status.reason or "TELA_UNSUPPORTED_OPERATION", "H3 FaceFix requires an available Ref2VA model",
+            )
+        result = await super().execute(context)
+        return replace(result, video_output=VideoOutput(
+            params.width, params.height, params.frames, params.source_fps,
+            "preserve", expected_audio_stream_count=params.audio_stream_count,
+        ), derivations={
+            result.output_files[0]: OutputDerivation(params.video_asset_id, "h3_face_fix"),
+        })
 
     async def execute_video(self, model: H3VideoModel, context: ExecutionContext) -> EngineResult:
         params = VideoParameters.model_validate(context.parameters)

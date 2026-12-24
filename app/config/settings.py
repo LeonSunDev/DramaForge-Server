@@ -95,6 +95,19 @@ class TelaSettings(BaseModel):
         return project_root / path
 
 
+class FaceMaskSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    yunet_model: Path | None = None
+    score_threshold: float = Field(default=0.85, gt=0, le=1, allow_inf_nan=False)
+
+    @field_validator("yunet_model")
+    @classmethod
+    def absolute_model_path(cls, value: Path | None) -> Path | None:
+        if value is not None and (not value.is_absolute() or ".." in value.parts or "\x00" in str(value)):
+            raise ValueError("YuNet model must use an absolute local path")
+        return value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DF_", env_file=".env", env_nested_delimiter="__", extra="ignore", hide_input_in_errors=True)
     host: str = "127.0.0.1"
@@ -108,6 +121,7 @@ class Settings(BaseSettings):
     config_file: str | None = None
     tela_url: str = Field(default="", repr=False)  # Legacy configuration only, ignored at runtime.
     tela: TelaSettings = Field(default_factory=TelaSettings)
+    face_masks: FaceMaskSettings = Field(default_factory=FaceMaskSettings)
     ffprobe_binary: str = "ffprobe"
     ffmpeg_binary: str = "ffmpeg"
     max_upload_bytes: int = Field(default=1_073_741_824, gt=0)
@@ -191,6 +205,7 @@ def load_settings(*, yaml_path: Path | None = None, env_file: Path = Path(".env"
             values[key] = cleanup[key]
     values["gpu"] = mapping(root.get("gpu"), "gpu")
     values["tela"] = {key: value for key, value in mapping(root.get("tela"), "tela").items() if key != "url"}
+    values["face_masks"] = mapping(root.get("face_masks"), "face_masks")
     return Settings(**values)
 
 
