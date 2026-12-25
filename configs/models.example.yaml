@@ -5,7 +5,7 @@ models:
   # 16→14 GiB, 24→20 GiB. Other cards use free VRAM minus a reserve.
   # These are initial budgets. Adjust them for the target GPU and workload.
   # INT4 preset example: quant: {dit: w4a8, text: int4}; point at matching local INT4 weights.
-  # Tela weights are never downloaded or converted by this service.
+  # The installer can optionally download registered weights; the service never converts them.
   - id: h3-image-int8
     name: MiniMax H3 Image INT8
     engine: tela-cli
@@ -118,6 +118,13 @@ models:
         name: MMH3 RealismSlider V1
         path: loras/MMH3-RealismSlider-V1.safetensors
         strength: 1.2
+      # Install and test compatible weights locally before enabling FaceFix use.
+      # - id: faceswap
+      #   name: FaceSwap H3 Ref2VA
+      #   path: loras/FaceSwap_MiniMaxH3_REF2VA.safetensors
+      #   strength: 1.0
+    # After GPU acceptance for this exact profile, set face_fix_lora_ids: [faceswap].
+    face_fix_lora_ids: []
     quant: {dit: int8, text: int8, video_vae_encoder: int8, video_vae_decoder: int8, audio_vae: fp32}
     vram_budget: auto
     ram_budget: auto
@@ -150,7 +157,7 @@ models:
     limits: {min_side: 256, max_side: 1344, max_pixels: 1032192, min_frames: 5, max_frames: 651, max_steps: 1000, max_cfg: 100, max_image_references: 9, max_video_references: 3, max_reference_side: 8192, max_reference_pixels: 67108864, max_reference_video_seconds: 15, max_total_reference_video_seconds: 15}
 
 upscalers:
-  # Optional post-processing profiles. Install these weights separately; the server never downloads them.
+  # Optional post-processing profiles. The installer can download registered weights with --download-models all.
   - id: seedvr2-3b-int8
     name: SeedVR2 3B INT8 Video Upscaler
     family: seedvr2

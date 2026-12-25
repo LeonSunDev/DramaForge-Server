@@ -118,6 +118,17 @@ def profile(tmp_path, family="h3-fl2va", **kwargs):
     }
 
 
+def test_base_video_cfg_requires_negative_prompt(tmp_path):
+    model = H3VideoModel.model_validate(profile(tmp_path))
+    request = {"model_id": "fl", "mode": "text_to_video", "prompt": "湖面", "cfg": 2.0}
+    with pytest.raises(ValueError, match="requires a non-empty negative prompt"):
+        model.resolve(VideoRequest.model_validate(request))
+    result = model.resolve(VideoRequest.model_validate({**request, "negative_prompt": "blur, artifacts"}))
+    assert result.cfg == 2.0 and result.negative_prompt == "blur, artifacts"
+    with pytest.raises(ValueError, match="CFG greater than 1"):
+        model.resolve(VideoRequest.model_validate({**request, "cfg": 1.0, "negative_prompt": "blur"}))
+
+
 @pytest.fixture
 def video_client(tmp_path, monkeypatch):
     configure_app(tmp_path, monkeypatch, environment="test")

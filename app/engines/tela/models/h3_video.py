@@ -199,6 +199,8 @@ class H3VideoModel(Schema):
     audio_vae: str
     lora: str | None = None
     additional_loras: list[VideoLoRA] = Field(default_factory=list, max_length=16)
+    # Operator-approved for this profile's FaceFix workflow after GPU acceptance.
+    face_fix_lora_ids: list[str] = Field(default_factory=list, max_length=16)
     preset: Literal["base", "lightx2v-8", "pika-6"] = "base"
     quant: VideoQuantization = Field(default_factory=VideoQuantization)
     vram_budget: str = Field(default="auto", pattern=r"^(?:auto|[1-9][0-9]{0,4}(?:mb|mib|gb|gib))$")
@@ -226,6 +228,10 @@ class H3VideoModel(Schema):
         additional_lora_paths = [lora.path for lora in self.additional_loras]
         if len(set(additional_lora_ids)) != len(additional_lora_ids) or len(set(additional_lora_paths)) != len(additional_lora_paths):
             raise ValueError("Additional LoRA IDs and paths must be unique")
+        if (len(set(self.face_fix_lora_ids)) != len(self.face_fix_lora_ids)
+                or not set(self.face_fix_lora_ids) <= set(additional_lora_ids)
+                or (self.face_fix_lora_ids and self.family != "h3-ref2va")):
+            raise ValueError("FaceFix LoRA IDs must be unique configured Ref2VA additional LoRAs")
         if self.lora is not None and self.lora in additional_lora_paths:
             raise ValueError("The preset LoRA cannot also be listed as an additional LoRA")
         allowed = {"reference_to_video"} if self.family == "h3-ref2va" else set(KEYFRAMES) - {"reference_to_video"}
@@ -291,10 +297,15 @@ class H3VideoModel(Schema):
         self.check_parameters(params.width, params.height, params.frames, params.steps, params.cfg, params.sampler)
         if params.negative_prompt is not None and params.cfg <= 1:
             raise ValueError("Negative prompt requires CFG greater than 1")
+        if params.cfg > 1 and params.negative_prompt is None:
+            raise ValueError("CFG greater than 1 requires a non-empty negative prompt")
         return params
 
     def snapshot(self) -> dict[str, Any]:
-        return {**self.model_dump(mode="json"), "required_vram_mb": self.resources.required_vram_mb}
+        data = self.model_dump(mode="json")
+        if not self.face_fix_lora_ids:
+            data.pop("face_fix_lora_ids", None)
+        return {**data, "required_vram_mb": self.resources.required_vram_mb}
 
     def flags(self, case: VideoCase) -> set[str]:
         flags = VIDEO_FLAGS | ({"--steps"} if self.preset == "base" else {"--knots"})

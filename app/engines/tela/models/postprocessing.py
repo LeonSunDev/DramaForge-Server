@@ -14,6 +14,7 @@ from app.engines.tela.models.h3_video import H3VideoModel, PRESETS
 SEEDVR2_TASK = "seedvr2_upscale"
 FACE_FIX_TASK = "h3_face_fix"
 SEEDVR2_VAE = "seedvr2_ema_vae_fp16.safetensors"
+FaceFixCropSize = Literal["auto", "512x512", "768x768", "1024x1024"]
 
 
 class SeedVR2Profile(Schema):
@@ -48,6 +49,8 @@ class FaceFixParameters(RenderParameters):
     negative_prompt: str | None = None
     seed: int = Field(ge=0, le=SEED_MAX)
     denoise: float = Field(default=0.65, gt=0, le=1, allow_inf_nan=False)
+    crop_size: FaceFixCropSize = "auto"
+    lora_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
     mask_invert: bool = False
     mask_grow_px: int = Field(default=0, ge=0, le=256)
     mask_feather_px: int = Field(default=12, ge=0, le=256)
@@ -158,6 +161,15 @@ def face_fix_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             if ":" in str(lora_path):
                 raise EngineExecutionError("TELA_PATH_INVALID", "Resolved LoRA path contains a Tela delimiter")
             lora = f"{lora_path}:1.0:fold"
+        extra_lora = None
+        if request.lora_id is not None:
+            selected = next((item for item in profile.additional_loras if item.id == request.lora_id), None)
+            if request.lora_id not in profile.face_fix_lora_ids or selected is None:
+                raise EngineExecutionError("INVALID_PARAMETERS", "LoRA is not approved for this FaceFix profile")
+            path = model_file(config, Path(selected.path))
+            if ":" in str(path):
+                raise EngineExecutionError("TELA_PATH_INVALID", "FaceFix LoRA path contains a Tela delimiter")
+            extra_lora = f"{path}:{selected.strength:g}:fold"
         mask_parts = [str(inputs[1])]
         if request.mask_invert:
             mask_parts.append("invert")
@@ -181,6 +193,10 @@ def face_fix_operations(config: TelaSettings) -> dict[str, VerifiedOperation]:
             "--audio", str(inputs[0]) if request.audio_stream_count else "none",
             "--preview", "off", "--offline", "--metadata", "none",
         ]
+        if extra_lora is not None:
+            args.extend(("--lora", extra_lora))
+        if request.crop_size != "auto":
+            args.extend(("--size", request.crop_size))
         if profile.ram_budget != "auto":
             args.extend(("--ram-budget", profile.ram_budget))
         if profile.spill_dir is not None:

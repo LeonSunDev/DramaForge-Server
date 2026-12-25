@@ -179,7 +179,11 @@ def allow_model_mount(config: Settings, mount: Path, model_root: Path) -> Settin
 
 
 def configure_model_mount(config: Settings, args: argparse.Namespace) -> Settings:
-    from app.ops.model_mount import link_mounted_models, normalize_legacy_model_paths, prepare_model_directory
+    from app.ops.model_mount import (
+        link_mounted_models,
+        normalize_legacy_model_paths,
+        prepare_model_directory,
+    )
 
     mount = args.model_mount
     if mount is None and not args.non_interactive and sys.stdin.isatty() and sys.stdout.isatty():
@@ -355,6 +359,14 @@ def install(args: argparse.Namespace) -> None:
     config, created_key = initialize(args)
     stage("Checking optional model mount")
     config = configure_model_mount(config, args)
+    if args.download_models:
+        from app.ops.model_download import download_missing
+
+        stage("Downloading missing model weights")
+        download_missing(
+            Path(__file__).resolve().parents[2] / "model",
+            config.tela.models_file, args.download_models, args.model_source or "huggingface",
+        )
     stage("Detecting and validating Tela CLI")
     try:
         tela = select_tela(config, args)

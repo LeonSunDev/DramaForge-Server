@@ -42,6 +42,14 @@ def arguments() -> argparse.Namespace:
         "--model-mount", type=Path, metavar="PATH",
         help="Search this optional mounted directory and link configured weights into the model root",
     )
+    parser.add_argument(
+        "--download-models", choices=("required", "all"),
+        help="Download missing configured weights, including optional weights with 'all'",
+    )
+    parser.add_argument(
+        "--model-source", choices=("huggingface", "modelscope"),
+        help="Model download hub (default huggingface)",
+    )
     parser.add_argument("--tela-bin", metavar="PATH", help="Set a local Tela executable or PATH command")
     tela = parser.add_mutually_exclusive_group()
     tela.add_argument("--install-tela", action="store_true", help="Install Tela or add a separate version if the existing CLI is incompatible")
@@ -72,6 +80,7 @@ def arguments() -> argparse.Namespace:
         args.tela_version = args.tela_version.removeprefix("v")
     if args.check and (
         args.start or args.show_key or args.install_tela or tela_options
+        or args.download_models is not None or args.model_source is not None
         or any(value is not None for value in config_flags(args))
     ):
         parser.error("--check cannot start the server, show a key, or set configuration")
@@ -84,6 +93,35 @@ def config_flags(args: argparse.Namespace) -> tuple[object, ...]:
 
 def stage(message: str) -> None:
     print(f"==> {message}", flush=True)
+
+
+def choose_model_download(args: argparse.Namespace) -> list[str]:
+    """Resolve interactive choices before installing the selected hub SDK."""
+    if args.check:
+        return []
+    scope = args.download_models
+    if scope is None and not args.non_interactive and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            choice = input("Download missing model weights? [required/all/skip] (skip): ").strip().lower()
+        except EOFError:
+            choice = ""
+        if choice not in {"", "skip", "required", "all"}:
+            raise OpsError("Choose required, all, or skip.")
+        scope = choice if choice in {"required", "all"} else None
+    if scope is None:
+        return []
+    source = args.model_source
+    if source is None and not args.non_interactive and sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            choice = input("Model hub [huggingface/modelscope] (huggingface): ").strip().lower()
+        except EOFError:
+            choice = ""
+        if choice not in {"", "huggingface", "modelscope"}:
+            raise OpsError("Choose huggingface or modelscope.")
+        source = choice or None
+    source = source or "huggingface"
+    args.download_models, args.model_source = scope, source
+    return ["--download-models", scope, "--model-source", source]
 
 
 def run_command(command: list[str], failure: str) -> None:
@@ -107,6 +145,8 @@ def prepare_environment(args: argparse.Namespace) -> None:
             "Could not create .venv. Install the Python venv/ensurepip package for your interpreter.",
         )
     extras = [name for name in ("gpu", "face", "dev") if getattr(args, name)]
+    if args.download_models:
+        extras.append(args.model_source or "huggingface")
     package = f".[{','.join(extras)}]" if extras else "."
     if uv:
         command = [uv, "pip", "install", "--python", str(PYTHON)]
@@ -154,8 +194,11 @@ def run() -> int:
         if not lock.acquire():
             raise OpsError("Another DramaForge-Server installation is in progress.")
         try:
+            download_args = choose_model_download(args)
             prepare_environment(args)
-            return subprocess.call([str(PYTHON), "-m", "app.ops.install_runtime", *sys.argv[1:]])
+            return subprocess.call([
+                str(PYTHON), "-m", "app.ops.install_runtime", *sys.argv[1:], *download_args,
+            ])
         finally:
             lock.release()
     except OpsError as exc:

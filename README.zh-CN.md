@@ -21,7 +21,7 @@ DramaForge-Server 是由 Tela CLI 驱动的统一 AI 媒体生成服务，提供
 
 DramaForge-Server 将本地图片和视频推理封装为带身份认证的 HTTP API。客户端可以上传源素材、提交耗时任务、查看进度并下载经过校验的产物。持久化任务队列和 GPU 独占租约负责单机推理调度，为 AI 动画、漫剧、短剧及其他影视内容制作流程提供推理基础设施。
 
-服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器从维护者的阿里云 OSS 镜像下载 Tela v0.5.26 源码 ZIP，并使用其中的 `install.sh`；随后按 NVIDIA 驱动选择 cu128/cu134 CLI 包，优先从 OSS 下载，失败时回退到 GitHub Releases。OSS 镜像提供 v0.5.26 的 Linux 和 Windows 包；本服务安装 Linux 包。安装检查接受 v0.5.24 和 v0.5.26。可按需运行实机测试评估 CLI 和权重。安装器会把确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。下载时会显示已接收字节数；服务端提供文件总大小时也会显示百分比。安装过程不会下载模型权重或启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 通过 HTTP API 接入，其他客户端也可直接调用服务端 API。
+服务直接启动 Tela CLI 子进程并使用本地安装的权重。找不到 Tela CLI 时，Linux GPU 安装器从维护者的阿里云 OSS 镜像下载 Tela v0.5.26 源码 ZIP，并使用其中的 `install.sh`；随后按 NVIDIA 驱动选择 cu128/cu134 CLI 包，优先从 OSS 下载，失败时回退到 GitHub Releases。OSS 镜像提供 v0.5.26 的 Linux 和 Windows 包；本服务安装 Linux 包。安装检查接受 v0.5.24 和 v0.5.26。可按需运行实机测试评估 CLI 和权重。安装器会把确认后的绝对路径保存到项目 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。下载时会显示已接收字节数；服务端提供文件总大小时也会显示百分比。安装器可按需下载模型权重，不会启动 `tela serve`，也不依赖单独运行的 Tela Server。DramaForge Desktop 通过 HTTP API 接入，其他客户端也可直接调用服务端 API。
 
 ## 为什么使用 DramaForge-Server
 
@@ -112,9 +112,18 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用 v0.5.24 或 v0.5.26；找不到 Tela 时，从阿里云 OSS 下载 Tela v0.5.26 源码 ZIP，并运行其中的 `install.sh` 获取对应 CLI。OSS 镜像提供 v0.5.26 的 Linux 和 Windows CLI 包；本服务按驱动选择并安装 Linux 包。下载期间会显示已接收字节数和可用百分比。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。版本变化后建议重新测试推理。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit，不会下载模型权重或自动启用模型，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
+安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用 v0.5.24 或 v0.5.26；找不到 Tela 时，从阿里云 OSS 下载 Tela v0.5.26 源码 ZIP，并运行其中的 `install.sh` 获取对应 CLI。OSS 镜像提供 v0.5.26 的 Linux 和 Windows CLI 包；本服务按驱动选择并安装 Linux 包。下载期间会显示已接收字节数和可用百分比。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。版本变化后建议重新测试推理。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit。可选下载模型权重，不会自动启用 Tela 引擎，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
 
 安装阶段会运行 FFmpeg 和 ffprobe 的版本检查。默认工具不可用时，安装器会根据系统使用包管理器（Ubuntu/Debian 使用 apt-get，Fedora/RHEL 使用 dnf 或 yum，Arch 使用 pacman，macOS 使用 Homebrew）。Linux root 用户直接安装，其他用户通过 sudo 安装。自定义的 `DF_FFMPEG_BINARY` 和 `DF_FFPROBE_BINARY` 路径会保留并要求通过验证。`--check` 和 `scripts/doctor.sh` 只检查，不安装系统依赖。
+
+安装时可选择从 Hugging Face 或 ModelScope（魔搭）下载缺失的配置权重。例如
+
+```bash
+bash scripts/install.sh --model-mount /mnt/models --download-models required --model-source modelscope
+bash scripts/install.sh --download-models all --model-source huggingface
+```
+
+`required` 包含已配置的 H3 基础图片和视频权重，`all` 还尝试下载已登记来源的 LoRA 和 SeedVR2 权重。默认来源为 `huggingface`。交互安装会询问是否下载及来源，直接回车跳过。非交互安装需显式指定 `--download-models`。已有文件和挂载软链接会复用。下载保存在 `model/.downloads/`，中断后可重新运行。部分可选权重没有登记来源或在所选平台不可用，需要手动准备。下载前请确认磁盘空间及各模型许可。详见[部署说明](docs/deployment-linux.md)。
 
 新建模型配置默认启用。Tela 引擎需在服务配置中启用。安装时可输入已有模型挂载目录，安装器只为配置中的权重创建软链接；直接回车会跳过模型处理。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立版本。使用 `--tela-version 0.5.26` 可指定版本，`--tela-install-dir PATH` 可指定独立安装前缀。
 

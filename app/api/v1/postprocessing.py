@@ -21,6 +21,7 @@ from app.engines.tela.models.h3_video import H3VideoModel, FPS, PRESETS
 from app.engines.tela.models.postprocessing import (
     FACE_FIX_TASK,
     SEEDVR2_TASK,
+    FaceFixCropSize,
     FaceFixParameters,
     SeedVR2Parameters,
     SeedVR2Profile,
@@ -37,6 +38,8 @@ class FaceFixRequest(Schema):
     prompt: str = Field(min_length=1, max_length=16384)
     seed: int = Field(default=-1, ge=-1, le=SEED_MAX)
     denoise: float = Field(default=0.65, gt=0, le=1, allow_inf_nan=False)
+    crop_size: FaceFixCropSize = "auto"
+    lora_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
     mask_invert: bool = False
     mask_grow_px: int = Field(default=0, ge=0, le=256)
     mask_feather_px: int = Field(default=12, ge=0, le=256)
@@ -162,6 +165,11 @@ async def submit_face_fix(
         raise image_error(503 if code == "TELA_GPU_UNAVAILABLE" else 409, code, "H3 FaceFix model is unavailable")
     if len(body.reference_asset_ids) > model.limits.max_image_references:
         raise image_error(422, "INVALID_FACEFIX_REFERENCE", "FaceFix reference count exceeds the configured model limit")
+    if body.lora_id is not None:
+        if body.lora_id not in model.face_fix_lora_ids:
+            raise image_error(422, "INVALID_FACEFIX_LORA", "LoRA is not approved for this FaceFix profile")
+        if body.lora_id not in await anyio.to_thread.run_sync(catalog.available_lora_ids, model):
+            raise image_error(409, "TELA_WEIGHTS_UNAVAILABLE", "FaceFix LoRA weight is unavailable")
 
     root = storage_root.resolve() / "assets"
     async with sessions() as session:
@@ -204,6 +212,7 @@ async def submit_face_fix(
     seed = body.seed if body.seed >= 0 else secrets.randbelow(SEED_MAX + 1)
     parameters = FaceFixParameters(
         prompt=body.prompt, seed=seed, denoise=body.denoise,
+        crop_size=body.crop_size, lora_id=body.lora_id,
         mask_invert=body.mask_invert, mask_grow_px=body.mask_grow_px,
         mask_feather_px=body.mask_feather_px, video_asset_id=body.video_asset_id,
         mask_asset_id=body.mask_asset_id, reference_asset_ids=body.reference_asset_ids,

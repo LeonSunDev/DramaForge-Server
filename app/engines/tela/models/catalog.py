@@ -250,6 +250,9 @@ class H3Catalog:
                     "requires_source_video": True, "requires_synchronized_mask_video": True,
                     "accepts_reference_images": model.family == "h3-ref2va",
                     "automatic_face_detection": False,
+                    "crop_sizes": ["auto", "512x512", "768x768", "1024x1024"],
+                    "available_loras": [{"id": lora.id, "name": lora.name, "strength": lora.strength}
+                                        for lora in loras if lora.id in model.face_fix_lora_ids],
                 } if model.family == "h3-ref2va" else None,
                 "supports_mixed_keyframe_references": any(any(KEYFRAMES[mode]) for mode in model.modes)
                     and bool(model.limits.max_image_references or model.limits.max_video_references),
