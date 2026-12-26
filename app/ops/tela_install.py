@@ -207,25 +207,33 @@ def _candidates(config: Settings, args: Any) -> list[tuple[str, str | Path]]:
 
 
 def find_installed(config: Settings, args: Any) -> TelaSelection | None:
-    if config.tela.enabled:
+    # The default command name is a discovery placeholder on a fresh install.
+    # Preserve an explicitly configured active executable as before.
+    if config.tela.enabled and config.tela.executable != "tela":
         active = _check_candidate(config, config.tela.executable)
         if active is None:
-            raise OpsError(
-                "Tela is enabled but its configured executable failed file, version, or render-help checks. "
-                "The active configuration was preserved; repair it before installation."
-            )
-        active_executable, active_report = active
-        if args.tela_bin is not None:
-            explicit = _check_candidate(config, args.tela_bin)
-            if explicit is None or explicit[0] != active_executable:
+            try:
+                find_executable(config.tela.executable)
+            except EngineExecutionError:
+                pass  # A missing CLI can be installed or discovered below.
+            else:
                 raise OpsError(
-                    "Tela is enabled. The installer will preserve its configured executable; "
-                    "change the configuration explicitly to select another executable."
+                    "Tela is enabled but its configured executable failed version or render-help checks. "
+                    "The active configuration was preserved; repair it before installation."
                 )
-        return TelaSelection(
-            "Reused", active_executable, str(active_report["version"]),
-            _compatibility(active_report), "enabled configuration",
-        )
+        else:
+            active_executable, active_report = active
+            if args.tela_bin is not None:
+                explicit = _check_candidate(config, args.tela_bin)
+                if explicit is None or explicit[0] != active_executable:
+                    raise OpsError(
+                        "Tela is enabled. The installer will preserve its configured executable; "
+                        "change the configuration explicitly to select another executable."
+                    )
+            return TelaSelection(
+                "Reused", active_executable, str(active_report["version"]),
+                _compatibility(active_report), "enabled configuration",
+            )
 
     seen: set[str] = set()
     first_incompatible: TelaSelection | None = None

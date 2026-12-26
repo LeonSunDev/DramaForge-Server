@@ -617,3 +617,17 @@ def test_enabled_tela_configuration_and_verification_are_not_replaced(tmp_path: 
     assert selected.tela.executable == str(active)
     assert env.read_bytes() == before
 
+
+def test_default_enabled_tela_can_discover_and_save_managed_executable(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tela_install.shutil, "which", lambda name, path=None: None)
+    managed = fake_tela(tmp_path / "tools/tela/bin/tela")
+    settings = config()
+    settings.tela.enabled = True
+    assert settings.tela.executable == "tela"
+
+    selected = tela_install.find_installed(settings, args())
+    assert selected is not None and selected.executable == managed
+    updated = persist_tela_executable(settings, managed)
+    assert updated.tela.enabled and updated.tela.executable == str(managed)
+

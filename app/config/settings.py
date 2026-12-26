@@ -47,7 +47,7 @@ class GpuSettings(BaseModel):
 
 class TelaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    enabled: bool = False
+    enabled: bool = True
     mode: Literal["cli"] = "cli"
     executable: str = "tela"
     working_directory: Path | None = None

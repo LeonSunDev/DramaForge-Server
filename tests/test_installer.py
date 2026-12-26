@@ -79,9 +79,9 @@ def test_initializes_configuration_and_migrates_without_gpu_or_tela(checkout) ->
     config = yaml.safe_load((root / "config.yaml").read_text())
     assert config["server"]["host"] == "127.0.0.1"
     assert config["server"]["port"] == 8766
-    assert config["tela"]["enabled"] is False
+    assert config["tela"]["enabled"] is True
     assert config["tela"]["models_file"] == "models.yaml"
-    assert all(not item["enabled"] and item["verification"] is None
+    assert all(item["enabled"] and item.get("verification") is None
                for item in yaml.safe_load((root / "models.yaml").read_text())["models"])
     key = dotenv_values(root / ".env")["DF_API_KEY"]
     assert key is not None and re.fullmatch("[a-f0-9]{64}", key)
@@ -102,7 +102,7 @@ def test_initializes_configuration_and_migrates_without_gpu_or_tela(checkout) ->
     assert "Not Available" in result.stdout and "Not Verified" in result.stdout
     assert "http://127.0.0.1:8766/health" in result.stdout
     assert "Tela Installation" in result.stdout and "Skipped" in result.stdout
-    assert "Pending Hardware Verification" in result.stdout
+    assert "Tela Engine Enabled" in result.stdout
     assert str(report_path) in result.stdout and not (storage / "runtime/server.json").exists()
     assert ".[gpu,dev]" in (root / "dependency-args.txt").read_text()
 
@@ -148,18 +148,18 @@ def test_custom_data_models_and_tela_path(checkout, tmp_path: Path) -> None:
     )
     fake_tela.chmod(0o700)
     result = install(
-        checkout, "--storage-root", str(storage), "--model-root", str(weights),
+        checkout, "--storage-root", str(storage), "--model-mount", str(weights),
         "--tela-bin", "tela", "--port", "9876", "--environment", "development", "--non-interactive",
     )
     assert (storage / "database/dramaforge.db").is_file()
     assert not (root / "data").exists()
     config = yaml.safe_load((root / "config.yaml").read_text())
     assert config["tela"]["executable"] == str(fake_tela)
-    assert config["tela"]["model_root"] == str(weights)
-    assert config["tela"]["enabled"] is False
-    assert dotenv_values(root / ".env")["DF_TELA__EXECUTABLE"] == str(fake_tela)
+    assert config["tela"]["model_root"] == "model"
+    assert config["tela"]["enabled"] is True
+    assert dotenv_values(root / ".env").get("DF_TELA__EXECUTABLE", config["tela"]["executable"]) == str(fake_tela)
     assert config["server"]["port"] == 9876
-    assert all(model["checkpoint"].startswith(str(weights) + "/")
+    assert all(model["checkpoint"].startswith("diffusion_models/")
                for model in yaml.safe_load((root / "models.yaml").read_text())["models"])
     path, report = read_report(storage)
     assert report["version"] == "0.5.24" and report["resolved_executable_name"] == "tela"

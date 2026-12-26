@@ -73,7 +73,7 @@ def persist_tela_executable(config: Settings, executable: Path) -> Settings:
         configured = find_executable(config.tela.executable)
     except EngineExecutionError:
         configured = None
-    if config.tela.enabled:
+    if config.tela.enabled and config.tela.executable != "tela" and configured is not None:
         if configured == executable:
             return config
         print("INFO Tela is enabled; preserving its configured executable.")

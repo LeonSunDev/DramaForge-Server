@@ -10,7 +10,7 @@ auth:
 database:
   url: sqlite+aiosqlite:///./data/database/dramaforge.db
 tela:
-  enabled: false
+  enabled: true
   mode: cli
   executable: tela
   working_directory: null

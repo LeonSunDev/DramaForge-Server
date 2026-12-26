@@ -112,7 +112,7 @@ cd DramaForge-Server
 bash scripts/install.sh --gpu --start
 ```
 
-安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用 v0.5.24 或 v0.5.26；找不到 Tela 时，从阿里云 OSS 下载 Tela v0.5.26 源码 ZIP，并运行其中的 `install.sh` 获取对应 CLI。OSS 镜像提供 v0.5.26 的 Linux 和 Windows CLI 包；本服务按驱动选择并安装 Linux 包。下载期间会显示已接收字节数和可用百分比。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。版本变化后建议重新测试推理。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit。可选下载模型权重，不会自动启用 Tela 引擎，也不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
+安装器创建或复用 `.venv`，初始化缺失配置和 API Key，检查 NVIDIA 驱动及 CUDA 兼容性，安装 Python 依赖，迁移 SQLite，并将脱敏的 Tela 诊断报告保存到 `runtime/diagnostics/`。Linux x86_64 且 NVIDIA 驱动受支持时，`--gpu` 会复用 v0.5.24 或 v0.5.26；找不到 Tela 时，从阿里云 OSS 下载 Tela v0.5.26 源码 ZIP，并运行其中的 `install.sh` 获取对应 CLI。OSS 镜像提供 v0.5.26 的 Linux 和 Windows CLI 包；本服务按驱动选择并安装 Linux 包。下载期间会显示已接收字节数和可用百分比。确认后的绝对路径保存到 `.env` 的 `DF_TELA__EXECUTABLE`，供服务和诊断共用。版本变化后建议重新测试推理。macOS 会跳过不支持的 GPU CLI 下载，CPU Mock 开发仍可使用。安装器不会安装驱动或 CUDA Toolkit。可选下载模型权重。新配置默认启用 Tela 引擎，服务不会启动 `tela serve`。服务默认监听 `127.0.0.1:8766`。
 
 安装阶段会运行 FFmpeg 和 ffprobe 的版本检查。默认工具不可用时，安装器会根据系统使用包管理器（Ubuntu/Debian 使用 apt-get，Fedora/RHEL 使用 dnf 或 yum，Arch 使用 pacman，macOS 使用 Homebrew）。Linux root 用户直接安装，其他用户通过 sudo 安装。自定义的 `DF_FFMPEG_BINARY` 和 `DF_FFPROBE_BINARY` 路径会保留并要求通过验证。`--check` 和 `scripts/doctor.sh` 只检查，不安装系统依赖。
 
@@ -125,7 +125,7 @@ bash scripts/install.sh --download-models all --model-source huggingface
 
 `required` 包含已配置的 H3 基础图片和视频权重，`all` 还尝试下载已登记来源的 LoRA 和 SeedVR2 权重。默认来源为 `huggingface`。交互安装会询问是否下载及来源，直接回车跳过。非交互安装需显式指定 `--download-models`。已有文件和挂载软链接会复用。下载保存在 `model/.downloads/`，中断后可重新运行。部分可选权重没有登记来源或在所选平台不可用，需要手动准备。下载前请确认磁盘空间及各模型许可。详见[部署说明](docs/deployment-linux.md)。
 
-新建模型配置默认启用。Tela 引擎需在服务配置中启用。安装时可输入已有模型挂载目录，安装器只为配置中的权重创建软链接；直接回车会跳过模型处理。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立版本。使用 `--tela-version 0.5.26` 可指定版本，`--tela-install-dir PATH` 可指定独立安装前缀。
+新建 H3 模型配置和 Tela 引擎默认启用。安装时可输入已有模型挂载目录，安装器只为配置中的权重创建软链接；直接回车会跳过模型处理。使用 `--skip-tela` 可只安装基础服务；`--check` 只读检查且不会安装或修改配置；检测到不兼容 CLI 时，可用 `--install-tela` 安装独立版本。使用 `--tela-version 0.5.26` 可指定版本，`--tela-install-dir PATH` 可指定独立安装前缀。
 
 安装摘要会列出 GPU UUID、架构、总显存与空闲显存、驱动、系统内存和初始预算建议：8 GB 显存建议 6 GiB，12 GB 建议 10 GiB，16 GB 建议 14 GiB，24 GB 建议 20 GiB。其他显存规格按实际空闲显存并预留安全空间计算。这些数值仅供初始配置，可保留 `vram_budget: auto`；独占 GPU 租约会在执行前复核空闲显存。模型可配置 Tela 的 `ram_budget` 与 `spill_dir`。INT8/INT4 预设要求权重类型匹配，服务不会下载 INT4 权重或转换 INT8 权重。Tela v0.5.24 官方[版本化 CLI 文档](https://github.com/sfumato-ai/tela/blob/v0.5.24/docs/cli.md)包含 `--vram-budget`、`--ram-budget`、`--spill-dir` 和 H3 INT4 量化说明。
 
@@ -167,7 +167,7 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 
 ### 配置 Linux GPU 推理
 
-安装成功表示基础服务与诊断流程已准备就绪。新生成的模型配置默认启用，Tela 引擎可在服务配置中启用。
+安装成功表示基础服务与诊断流程已准备就绪。新生成的 H3 模型配置和 Tela 引擎默认启用。
 
 模型根目录是项目根目录下的 `model/`。输入挂载目录后，安装器会递归按配置中的权重文件名查找，并在 `model/diffusion_models/`、`model/text_encoders/`、`model/vae/`、`model/loras/` 下创建文件软链接；挂载目录内部可以是任意层级，不复制权重。找不到、重复或已有冲突的文件会提示，已有文件不会覆盖。安装器也会查找 Pika H3 Flex、LightX2V Turbo、AnyFlow 2、MMH3 RealismSlider V1、pi-H3 1.5、CodecOPSD 和 TaoMate-RefVSR，找到的文件记录在 `model/h3-lora-catalog.json`，缺少的可选权重跳过。清单中的权重需按对应流程配置后使用。直接回车跳过模型处理。首次生成 `models.yaml` 时，安装器会根据可见 NVIDIA GPU 中显存最小的一张卡设置初始 VRAM 预算；未检测到 GPU 时保留 `auto`。模型文件被 Git 忽略，不会随源码上传。
 
@@ -199,7 +199,7 @@ curl -fsS "$base/v1/dev/mock-jobs" \
 | GPU | `gpu.allowed_devices`（UUID 或设备索引）、`gpu.min_free_vram_mb`、租约时间及可选锁目录。`gpu.rental_hourly_rate` 与 `gpu.rental_currency` 可选，用于按实测运行时长估算任务费用。每张 GPU 使用一个独占租约，并在启动前复核空闲显存。 |
 | 任务调度 | `DF_JOB_MAX_ATTEMPTS`、`DF_JOB_EXECUTION_TIMEOUT_SECONDS`、`DF_SCHEDULER_POLL_INTERVAL_SECONDS` 和 `DF_SCHEDULER_SHUTDOWN_TIMEOUT_SECONDS`。 |
 
-示例模型配置默认启用，Tela 引擎需在服务配置中启用。启用后服务检查权重、CLI 和 GPU，执行时继续校验参数并调度独占 GPU。实机测试可记录耗时、显存及利用率；可用 `bash scripts/compare-gpu-performance.sh 3080ti.json 4090.json` 对比报告。
+示例 H3 模型配置和 Tela 引擎默认启用。启用后服务检查权重、CLI 和 GPU，执行时继续校验参数并调度独占 GPU。实机测试可记录耗时、显存及利用率；可用 `bash scripts/compare-gpu-performance.sh 3080ti.json 4090.json` 对比报告。
 
 ## API 接口
 
